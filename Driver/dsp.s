@@ -79,7 +79,6 @@ PTone4:			.res	1
 PVolume:		.res	2
 ExpVolume:		.res	1
 
-PANote:			.res	2
 PAVolume:		.res	4
 
 DropCtr:		.res	1
@@ -363,28 +362,11 @@ YPOS_CPU = $bf
 		jmp ch05
 	;発音中の場合
 	@keyon:
-		lda #YPOS4 + 8
-		sta CH4KEY + 0			;ハイライト鍵盤を表示
-		lda PANote + 0
-		cmp NoteN, x
-		beq @volume
-	;鍵盤の位置計算
-	@pos:
 		lda NoteN, x
-		sta PANote + 0
-		lda #$0f
-		sec
-		sbc NoteN, x
-		sta DspWork
-		lda #0
-		ldy #8
-	@L:
-		clc
-		adc DspWork
-		dey
-		bne @L
-		adc #$58
-		sta CH4KEY + 3			;ハイライト鍵盤の位置
+		jsr pitch_key_x
+		sta CH4KEY + 3
+		lda #YPOS4 + 8
+		sta CH4KEY + 0
 	;音量バー
 	@volume:
 		lda Volume, x
@@ -436,26 +418,11 @@ YPOS_CPU = $bf
 		jmp exp
 	;発音中の場合
 	@keyon:
+		lda NoteN, x
+		jsr pitch_key_x
+		sta CH5KEY + 3
 		lda #YPOS5 + 8
-		sta CH5KEY + 0				;ハイライト鍵盤を表示
-		lda PANote + 1
-		cmp NoteN, x
-		beq @volume
-	;鍵盤の位置計算
-	@pos:
-		lda #$0f
-		sec
-		sbc NoteN, x
-		sta DspWork
-		lda #0
-		ldy #8
-	@L:
-		clc
-		adc DspWork
-		dey
-		bne @L
-		adc #$58
-		sta CH5KEY + 3				;ハイライト鍵盤の位置
+		sta CH5KEY + 0
 	@volume:
 		lda #4
 		sta PVolume + 1
@@ -1133,6 +1100,19 @@ YPOS_CPU = $bf
 .endproc
 
 
+; Convert a 4-bit period index to an X position on the descending pitch scale.
+.proc pitch_key_x
+		and #$0f
+		eor #$0f
+		asl
+		asl
+		asl
+		clc
+		adc #$58
+		rts
+.endproc
+
+
 ; Xのトラックを、Yの音程表示チャンネルへ描画する
 .proc draw_note
 		txa
@@ -1420,6 +1400,9 @@ vrc7_dsp_channel:
 		cpx #$11
 		bcc @cpu_bar
 	end:
+		; Align OAM before the NMI handler transfers sprites.
+		lda #0
+		sta $2003
 		rts
 .endproc
 
@@ -1486,15 +1469,14 @@ vrc7_dsp_channel:
 		bne init
 		;スプライト非表示
 		lda #$ff
-		ldx #$ff
+		ldx #0
 	inv:
 		sta DMA, x
-		dex
-		dex
-		dex
-		dex
-		cpx #15
-		bcs inv
+		inx
+		inx
+		inx
+		inx
+		bne inv
 		;BG描画
 		lda #$20
 		sta $2006
