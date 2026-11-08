@@ -1,5 +1,7 @@
 #include "FileWriter.h"
 
+#include <bit>
+
 static char neshead[]{
     0x4e, 0x45, 0x53, 0x1a, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
@@ -915,20 +917,25 @@ void FileWriter::createNes()
             return;
         }
 
-        int highestBank = nextAdditionalBank + 1;
-        if ((highestBank & 1) == 0)
+        int prgBankCount = nextAdditionalBank + 2;
+        if (mmc3Banked)
         {
-            highestBank++;
+            // Keep the fixed banks at the end of a power-of-two PRG ROM.
+            prgBankCount = static_cast<int>(std::bit_ceil(static_cast<unsigned int>(prgBankCount)));
         }
-        int bankLimit = (expdevice & Expdev::VRC6) ? 0x1f :
-            (expdevice & Expdev::MMC5) ? 0x7f : 0x3f;
-        if (highestBank > bankLimit)
+        else
+        {
+            prgBankCount += prgBankCount & 1;
+        }
+        const int bankLimit = (expdevice & Expdev::VRC6) ? 0x20 :
+            (expdevice & Expdev::MMC5) ? 0x80 : 0x40;
+        if (prgBankCount > bankLimit)
         {
             std::cerr << "DSP PRG bank count has reached mapper maximum." << std::endl;
             exit(1);
         }
 
-        neshead[0x04] = (highestBank + 1) / 2;
+        neshead[0x04] = prgBankCount / 2;
         for (const auto& h : neshead)
         {
             ofs.write(&h, sizeof(char));
@@ -959,7 +966,7 @@ void FileWriter::createNes()
             }
         }
         int writtenBanks = nextAdditionalBank;
-        int paddingEnd = highestBank - 1;
+        const int paddingEnd = prgBankCount - 2;
         while (writtenBanks < paddingEnd)
         {
             std::vector<unsigned char> padding(musicbanksize, 0);
