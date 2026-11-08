@@ -10,6 +10,7 @@
 .import		Freq_H
 .import		Freq_X
 .import		ActTbl
+.import		DpcmPlayingStart
 .import		palette
 .ifdef N163
 .import		N163ChCount
@@ -91,6 +92,7 @@ CpuL2:			.res	1
 CpuH1:			.res	1
 CpuH2:			.res	1
 CpuBar:			.res	1
+PDpcmAddr:		.res	4
 
 DMA = $0700
 
@@ -426,6 +428,11 @@ YPOS_CPU = $bf
 		dec PVolume + 1
 	:	lda #$ff
 		sta CH5KEY + 0
+		lda #$02
+		sta PDpcmAddr + 0
+		sta PDpcmAddr + 1
+		sta PDpcmAddr + 2
+		sta PDpcmAddr + 3
 		jmp exp
 	;発音中の場合
 	@keyon:
@@ -452,6 +459,34 @@ YPOS_CPU = $bf
 	@volume:
 		lda #4
 		sta PVolume + 1
+
+		; Convert the $4012 value to a CPU address ($C000 + value * $40).
+		lda DpcmPlayingStart
+		lsr
+		lsr
+		tay
+		and #$0f
+		tax
+		lda HexDigits, x
+		sta PDpcmAddr + 1
+		tya
+		lsr
+		lsr
+		lsr
+		lsr
+		ora #$0c
+		tax
+		lda HexDigits, x
+		sta PDpcmAddr + 0
+		lda DpcmPlayingStart
+		asl
+		asl
+		and #$0c
+		tax
+		lda HexDigits, x
+		sta PDpcmAddr + 2
+		lda HexDigits
+		sta PDpcmAddr + 3
 
 	exp:
 .ifdef VRC6
@@ -1317,26 +1352,10 @@ vrc7_dsp_channel:
 		sta $2007
 .endif
 		lda #$21
-		sta $2006
-		lda #$97
-		sta $2006
-		lda #$02
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$97
-		sta $2006
-		lda #$29
+		ldy #$97
 		ldx PVolume + 0
-		beq @ch04
-	:	sta $2007
-		dex
-		bne :-
+		jsr write_volume_bar
 		;----------------ch4----------------
-	@ch04:
 		lda #$22
 		sta $2006
 		lda #$4b
@@ -1346,24 +1365,19 @@ vrc7_dsp_channel:
 		;----------------ch5----------------
 		lda #$22
 		sta $2006
-		lda #$b7
+		lda #$ab
 		sta $2006
-		lda #$02
+		ldx #0
+	@address:
+		lda PDpcmAddr, x
 		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
+		inx
+		cpx #4
+		bcc @address
 		lda #$22
-		sta $2006
-		lda #$b7
-		sta $2006
-		lda #$29
+		ldy #$b7
 		ldx PVolume + 1
-		beq cpu
-	:	sta $2007
-		dex
-		bne :-
-	cpu:
+		jsr write_volume_bar
 		;ドロップカウンタ表示
 		lda #$23
 		sta $2006
@@ -1410,6 +1424,25 @@ vrc7_dsp_channel:
 .endproc
 
 
+; A/Y: PPU address, X: number of filled tiles.
+.proc write_volume_bar
+		sta $2006
+		sty $2006
+		ldy #4
+	@tile:
+		lda #$02
+		cpx #0
+		beq @write
+		lda #$29
+		dex
+	@write:
+		sta $2007
+		dey
+		bne @tile
+		rts
+.endproc
+
+
 .proc dsp_init
 .ifdef N163
 		lda #0
@@ -1428,6 +1461,10 @@ vrc7_dsp_channel:
 		sta __m
 		sta __mm
 		lda #$02
+		sta PDpcmAddr + 0
+		sta PDpcmAddr + 1
+		sta PDpcmAddr + 2
+		sta PDpcmAddr + 3
 		ldx #2
 	:	sta POctave, x
 		dex

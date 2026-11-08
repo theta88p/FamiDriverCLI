@@ -10,6 +10,7 @@
 .export		Freq_H
 .export		Freq_X
 .export		ActTbl
+.export		DpcmPlayingStart
 .export		drv_main
 .export		drv_init
 .export		drv_sndreq
@@ -118,6 +119,9 @@ SeqAddr_H:		.res	1	;シーケンス情報のアドレスH
 PrevDev:		.res	1	;前回の音源（レジスタ書き込み用）
 LastTrack:		.res	1	;使用する最大トラック数 - 1
 DrvBankedMode:	.res	1	;0:固定曲バンク/従来形式 1:NSFトラックバンク形式 2:DSPトラックバンク形式
+
+DpcmStartReg:	.res	1	;$4012
+DpcmPlayingStart:	.res	1	;Sample start register at key-on
 
 .ifdef SS5B
 SS5BTone:		.res	3
@@ -1082,6 +1086,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldy #1
 		lda (Work), y
 		sta $4012
+		sta DpcmStartReg
 		ldy #2
 		lda (Work), y
 		sta $4013
@@ -3185,6 +3190,8 @@ sw_sweep_delay_table:
 		bmi @N
 		sta $4011
 	@N:
+		lda DpcmStartReg
+		sta DpcmPlayingStart
 		lda #%00001111
 		sta $4015
 		lda #%00011111
