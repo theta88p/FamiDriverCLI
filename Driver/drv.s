@@ -1483,6 +1483,13 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda Device, x
 		cmp #DEV_FDS
 		beq @fds
+.ifdef N163
+		cmp #DEV_N163_CH1
+		bcc @not_n163
+		cmp #DEV_N163_CH8 + 1
+		bcc @fds			;N163も周波数値と音程の増減方向が同じ
+	@not_n163:
+.endif
 .ifdef VRC7
 		cmp #DEV_VRC7_CH1
 		bcc @not_vrc7
