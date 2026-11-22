@@ -10,6 +10,7 @@ This is a sound driver that can be played on a Famicom/NES or emulator. This typ
 * Track numbers can be assigned as you like from 0 to 15. For tracks with the same device number, the one with the lower number will be played first.
 * The envelope is defined by @E number {}. The compiler converts the data into a set of numbers and the waiting frames, so writing the same numbers side by side will be wasteful. Please specify the waiting frame using the 'F' + value.
 * Envelopes can be reused between different types. The first '|' is the location to loop back to, and the second '|' is the envelope after release. Both are optional. When '|' is 1, the release becomes invalid. If there is none, the return destination becomes the first. If you specify the envelope as @v0,10, the last number will be the delay specification (optional).
+* Noise also supports pitch envelopes: positive values raise the noise frequency by that many of its 16 slots, and negative values lower it. The pitch-envelope shift multiplier applies; note-envelope offsets are added, and the result wraps around 16 slots without changing the noise mode.
 * The pitch envelope and detune values are added directly to the register values. The note envelope and software sweep start and end values are added to the note number in semitones (sweep increments are added to the register).
 ```
     #Title          "My Song"

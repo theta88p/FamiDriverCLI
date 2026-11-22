@@ -2760,6 +2760,14 @@ sw_sweep_delay_table:
 		dec Work + 8
 		bne @shift_loop
 	@add:
+		lda Device, x
+		cmp #DEV_2A03_NOISE
+		bne :+
+		; Noise uses an absolute signed period offset, not a tonal frequency.
+		lda Work + 5
+		sta Freq_L, x
+		jmp frame
+	:
 .ifdef VRC7
 		lda Device, x
 		cmp #DEV_VRC7_CH1
@@ -3157,12 +3165,24 @@ sw_sweep_delay_table:
 		lda Volume, x		;音量が0ならこれ以降は処理しない
 		beq @end
 	@r400e:
+		lda EnvFrags, x
+		and #FRAG_FENV
+		beq @unpitched_noise
+		lda NoteN, x
+		clc
+		adc Freq_L, x
+		jmp @noise_period
+	@unpitched_noise:
+		lda NoteN, x
+	@noise_period:
+		and #$0f
+		sta Work
 		lda Tone, x
 		and #$0f
 		clc
 		ror
 		ror
-		ora NoteN, x
+		ora Work
 		sta $400e
 	@end:
 		jsr writereg_end
