@@ -23,7 +23,14 @@ start:
 	sei
 	cld
 
-	DISP_OFF
+	lda	#0
+	sta	PPU_CTRL1
+	sta	PPU_CTRL2
+
+	; Discard a pending VBlank, then wait for two fresh VBlanks.
+	bit	PPU_STATUS
+	WAIT_VBLANK
+	WAIT_VBLANK
 
 .ifdef VRC6
 	lda #$00
@@ -220,18 +227,9 @@ Clear_Memory:
 	sta	$4017
 
 ;===============================
-;	画面初期化
-;===============================
-;Disp_Init:
-
-	; Call initialize PPU
-	jsr	_ppu_init
-
-;===============================
 ;	メインルーチン呼出し
 ;===============================
-; Push arguments and call main()
-
+	lda	#0		; Start playback from the first song.
 	jsr	_main
 
 ; Call module destructors. This is also the _exit entry.
@@ -241,47 +239,6 @@ exit:
 ; Reset the NES
 
 	jmp	start
-
-; ------------------------------------------------------------------------
-; Init PPU
-; ------------------------------------------------------------------------
-.proc	_ppu_init
-
-	;---------------
-	; PPU Control
-	lda	#%00101000		;V-Blank NMI: disabled until driver init completes
-	sta	$2000
-
-	lda	#%00011110
-	sta	$2001
-
-	;---------------
-	; Wait for vblank
-@wait:	lda	$2002
-	bpl	@wait
-
-	;---------------
-	; reset scrolling
-	lda	#0
-	sta	$2005
-	sta	$2005
-
-	;---------------
-	; Make all sprites invisible
-	lda	#$00
-	ldy	#$f0
-	sta	$2003
-	ldx	#$40
-@loop:	sty	$2004
-	sta	$2004
-	sta	$2004
-	sty	$2004
-	dex
-	bne	@loop
-
-	rts
-
-.endproc
 
 ; ------------------------------------------------------------------------
 ; hardware vectors
