@@ -48,7 +48,6 @@ TrackBank:		.res	MAX_TRACK	;NSFバンク切り替え用のトラックバンク
 LenCtr:			.res	MAX_TRACK	;音長カウンタ
 GateCtr:		.res	MAX_TRACK	;ゲートカウンター
 NoteN:			.res	MAX_TRACK	;ノートナンバー
-DpcmLoop:		.res	MAX_TRACK	;DPCMループフラグ（$4010 bit 6）
 DefLen:			.res	MAX_TRACK	;デフォルト音長
 Gate:			.res	MAX_TRACK	;上位2bit:使用中のゲートコマンド 下位6bit:ゲートコマンドの値
 TrVolume:		.res	MAX_TRACK	;トラック音量
@@ -120,6 +119,7 @@ PrevDev:		.res	1	;前回の音源（レジスタ書き込み用）
 LastTrack:		.res	1	;使用する最大トラック数 - 1
 DrvBankedMode:	.res	1	;0:固定曲バンク/従来形式 1:NSFトラックバンク形式 2:DSPトラックバンク形式
 
+DpcmLoop:		.res	1	;DPCMループフラグ（$4010 bit 6、全トラック共有）
 DpcmStartReg:	.res	1	;$4012
 DpcmPlayingStart:	.res	1	;Sample start register at key-on
 
@@ -351,6 +351,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta N163ChReg
 .endif
 		lda #0
+		sta DpcmLoop
 		sta ProcTr
 		sta SpdFreq_L
 		sta SpdFreq_H
@@ -387,7 +388,6 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta VEnvPos, x
 		sta EnvFrags, x
 		sta Tone, x
-		sta DpcmLoop, x
 		sta Frags, x
 		txa
 		sec
@@ -1080,7 +1080,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta Volume, x
 		ldy #4
 		lda (Work), y
-		sta DpcmLoop, x
+		sta DpcmLoop
 		lda #5
 		jmp addptr
 		
@@ -3164,7 +3164,7 @@ sw_sweep_delay_table:
 		jmp @end
 	@play:
 		lda NoteN, x
-		ora DpcmLoop, x
+		ora DpcmLoop
 		sta $4010
 		lda Volume, x
 		bmi @N
