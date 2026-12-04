@@ -657,8 +657,8 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 ; ------------------------------------------------------------------------
 ; トラック処理
 ; ------------------------------------------------------------------------
-.macro process_envelope loop_label, long_loop
-	.local vol, ld0, ld63, store, calc, next, exit, load, n0, n1, n2, n3, n4, tovol
+; 1トラック分のエンベロープを更新する。トラックの走査は呼び出し側で行う。
+.proc process_envelope
 		lda Device, x
 		cmp #$ff
 		beq next				;未使用トラックは処理しない
@@ -702,14 +702,6 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	calc:
 		jsr calc_volume
 	next:
-		dex
-	.if long_loop
-		bmi exit
-		jmp loop_label
-	exit:
-	.else
-		bpl loop_label
-	.endif
 		rts
 	load:
 		lda RefFreq_L, x
@@ -757,7 +749,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		jmp calc
 	tovol:
 		jmp vol
-.endmacro
+.endproc
 
 .proc track
 	start:
@@ -805,7 +797,12 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		bne envelope			;終了フラグが立っていたらエンベロープ処理へ
 		jsr procnote
 	envelope:
-		process_envelope start, 1
+		jsr process_envelope
+		dex
+		bmi done
+		jmp start
+	done:
+		rts
 .endproc
 
 
@@ -833,8 +830,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	unknown_cmd:
 		; 未知のコマンドは無視
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	lower_cmd:
 		sec
@@ -880,8 +876,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda DefLen, x
 		sta LenCtr, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	len_note:
 		sec
@@ -904,8 +899,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta LenCtr, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 
 	def_rest:			;音長なし休符
 		lda Frags, x
@@ -921,8 +915,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda DefLen, x
 		sta LenCtr, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	loop_start:			;ループ開始
 		lda LoopDepth, x
@@ -963,8 +956,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sbc #MAX_TRACK
 		sta LoopDepth, x	;ループを抜けたら深度減算
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 	@E3:
 		lda #1
 		jsr addptr
@@ -1000,16 +992,14 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		rts
 	@E:
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	gate:					;ゲート
 		ldy #1
 		lda (Work), y
 		sta Gate, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	rel_shift:				;相対キーシフト(k)
 		ldy #1
@@ -1018,24 +1008,21 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		adc KeyShift, x
 		sta KeyShift, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	abs_shift:				;絶対キーシフト(K)
 		ldy #1
 		lda (Work), y
 		sta KeyShift, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	tai_slur:				;タイ・スラー
 		lda Frags, x
 		ora #FRAG_KEYON_DIS				;キーオン無効フラグを立てる
 		sta Frags, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	tone:					;音色指定
 		lda EnvFrags, x
@@ -1066,8 +1053,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		eor #$20
 		sta SS5BTone + 2
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 	@N:
 .endif
 		ldy #1
@@ -1080,8 +1066,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ora Work + 6
 		sta Tone, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 	@D:
 		ldy #1
 		lda (Work), y
@@ -1097,8 +1082,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta DpcmLoop, x
 		lda #5
-		jsr addptr
-		rts
+		jmp addptr
 		
 	tempo:					;フレームスキップ方向と16bit加算値（テンポ）
 		ldy #1
@@ -1129,8 +1113,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta SpdFreq_H
 		lda #4
-		jsr addptr
-		rts
+		jmp addptr
 		
 	play:					;指定した曲番号のデータを再生
 		ldy #1
@@ -1141,8 +1124,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		jsr drv_sndreq
 		ldx ProcTr
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	volume_env:				;音量エンベロープ。引数はアドレスL、アドレスH、ディレイ
 		lda EnvFrags, x
@@ -1169,8 +1151,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		adc SeqAddr_H
 		sta VEnvAddr_H, x
 		lda #4
-		jsr addptr
-		rts
+		jmp addptr
 		
 	volume_env_clear:		;音量エンベロープのクリア
 		lda EnvFrags, x
@@ -1179,8 +1160,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda TrVolume, x
 		sta Volume, x		;音量を戻す
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	freq_env:				;音程エンベロープ。引数はアドレスL、アドレスH、ディレイ
 		lda EnvFrags, x
@@ -1207,16 +1187,14 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		adc SeqAddr_H
 		sta FEnvAddr_H, x
 		lda #4
-		jsr addptr
-		rts
+		jmp addptr
 		
 	freq_env_clear:			;音程エンベロープのクリア
 		lda EnvFrags, x
 		and #FRAG_FENV_CLR	;フラグを降ろす
 		sta EnvFrags, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	note_env:				;ノートエンベロープ。引数はアドレスL、アドレスH、ディレイ
 		lda EnvFrags, x
@@ -1243,16 +1221,14 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		adc SeqAddr_H
 		sta NEnvAddr_H, x
 		lda #4
-		jsr addptr
-		rts
+		jmp addptr
 		
 	note_env_clear:			;ノートエンベロープのクリア
 		lda EnvFrags, x
 		and #FRAG_NENV_CLR	;フラグを降ろす
 		sta EnvFrags, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	tone_env:				;音色エンベロープ。引数はアドレスL、アドレスH、ディレイ
 		lda EnvFrags, x
@@ -1279,8 +1255,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		adc SeqAddr_H
 		sta TEnvAddr_H, x
 		lda #4
-		jsr addptr
-		rts
+		jmp addptr
 		
 	tone_env_clear:			;音色エンベロープのクリア
 		lda EnvFrags, x
@@ -1296,8 +1271,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ora Work + 6
 		sta Tone, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	track_end:				;トラック終了
 		clc
@@ -1333,8 +1307,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta LenCtr, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	inf_loop_def:			;無限ループ設定
 		lda #1
@@ -1350,8 +1323,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta DefLen, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	volume:					;ボリューム指定
 		ldy #1
@@ -1369,37 +1341,32 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	@P:
 		sta TrVolume, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 	@abs:
 		sta TrVolume, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 
 	freq_env_shift:			;音程エンベロープシフト
 		ldy #1
 		lda (Work), y
 		sta FEnvShift, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	detune:					;デチューン
 		ldy #1
 		lda (Work), y
 		sta Detune, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	hw_sweep:				;ハードウェアスイープ
 		ldy #1
 		lda (Work), y
 		sta HSwpReg, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	hw_env:					;ハードウェアエンベロープ
 .ifdef SS5B
@@ -1442,8 +1409,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta HEnvReg, x
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	sw_sweep:				;ソフトウェアスイープ
 		lda EnvFrags, x		;引数1はSpeedの符号と終了周波数（+-半音単位）。
@@ -1523,24 +1489,21 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta SSwpDepth, x
 	@neg:
 		lda #3
-		jsr addptr
-		rts
+		jmp addptr
 
 	sw_sweep_clear:			;ソフトウェアスイープのクリア
 		lda EnvFrags, x
 		and #FRAG_SSWP_CLR	;フラグを降ろす
 		sta EnvFrags, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	disable_env:			;エンベロープ無効
 		lda EnvFrags, x
 		ora #FRAG_ENV_DIS	;エンベロープ無効フラグを立てる
 		sta EnvFrags, x
 		lda #1
-		jsr addptr
-		rts
+		jmp addptr
 		
 	mem_write:				;メモリ書き込み
 		ldy #1
@@ -1554,8 +1517,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldy #0
 		sta (Work + 2), y
 		lda #4
-		jsr addptr
-		rts
+		jmp addptr
 		
 	subroutine:				;サブルーチン
 		lda #3
@@ -1598,8 +1560,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta FdsModFreq_H
 .endif
 		lda #3
-		jsr addptr
-		rts
+		jmp addptr
 		
 	fds_mod_tone:		;FDSモジュレータ番号
 .ifdef FDS
@@ -1608,8 +1569,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta FdsModTone
 .endif
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 		
 	fds_mod_env:		;FDSモジュレータエンベロープ
 .ifdef FDS
@@ -1619,8 +1579,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta $4084
 .endif
 		lda #2
-		jsr addptr
-		rts
+		jmp addptr
 
 	n163_wave_setup:	;N163波形設定
 .ifdef N163
@@ -1642,8 +1601,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta N163FreqTbl_H, x
 .endif
 		lda #5
-		jsr addptr
-		rts
+		jmp addptr
 
 	vrc7_patch:		;VRC7ユーザー音色設定
 .ifdef VRC7
@@ -1664,8 +1622,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		bcc @L
 .endif
 		lda #9
-		jsr addptr
-		rts
+		jmp addptr
 		
 	lower_table:
 		.word def_rest - 1
@@ -2039,7 +1996,10 @@ sw_sweep_delay_table:
 		.ifndef FLAT_TRACK_DATA
 		jsr select_track_bank
 		.endif
-		process_envelope start, 0
+		jsr process_envelope
+		dex
+		bpl start
+		rts
 .endproc
 
 ;NSFのトラック別シーケンスバンクを選択する
