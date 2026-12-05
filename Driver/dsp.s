@@ -179,6 +179,7 @@ YPOS_CPU = $bf
 	@keyoff:
 		lda #$ff
 		sta CH1KEY + 0
+		sta PAVolume + 0
 		lda #$b8
 		sta CH1VOL1 + 3
 		lda #$c0
@@ -208,6 +209,7 @@ YPOS_CPU = $bf
 		lda Volume, x
 		cmp PAVolume + 0
 		beq @duty
+		sta PAVolume + 0
 		asl
 		clc
 		adc #$b8
@@ -252,6 +254,7 @@ YPOS_CPU = $bf
 	@keyoff:
 		lda #$ff
 		sta CH2KEY + 0
+		sta PAVolume + 1
 		lda #$b8
 		sta CH2VOL1 + 3
 		lda #$c0
@@ -276,6 +279,7 @@ YPOS_CPU = $bf
 		lda Volume, x
 		cmp PAVolume + 1
 		beq @duty
+		sta PAVolume + 1
 		asl
 		clc
 		adc #$b8
@@ -351,6 +355,7 @@ YPOS_CPU = $bf
 	@keyoff:
 		lda #$ff
 		sta CH4KEY + 0
+		sta PAVolume + 3
 		lda #$b8
 		sta CH4VOL1 + 3
 		lda #$c0
@@ -372,6 +377,7 @@ YPOS_CPU = $bf
 		lda Volume, x
 		cmp PAVolume + 3
 		beq @tone
+		sta PAVolume + 3
 		asl
 		clc
 		adc #$b8
@@ -1469,6 +1475,9 @@ vrc7_dsp_channel:
 		bne init
 		;スプライト非表示
 		lda #$ff
+		sta PAVolume + 0
+		sta PAVolume + 1
+		sta PAVolume + 3
 		ldx #0
 	inv:
 		sta DMA, x
