@@ -1,7 +1,6 @@
 ;FamiDriverCLI FCDSP v1.0.2
 
 .importzp	Frags
-.import		DrvFrags
 .import		Device
 .import		NoteN
 .import		Volume
@@ -75,13 +74,13 @@ PExpOctave:	.res	1
 PExpNote:		.res	1
 PExpSharp:		.res	1
 .endif
-PToneL:			.res	3
-PToneR:			.res	3
+PToneL:			.res	2
+PToneR:			.res	2
 PTone4:			.res	1
 PVolume:		.res	2
 ExpVolume:		.res	1
 
-PAVolume:		.res	4
+PAVolume:		.res	3
 
 DropCtr:		.res	1
 Drop1:			.res	1
@@ -209,12 +208,12 @@ display_dirty_mask:
 .ifdef FDS
 	.byte	$08, $08, $08, $08 ; FDS note
 .endif
-	.byte	$10, $20, 0 ; PToneL
-	.byte	$10, $20, 0 ; PToneR
+	.byte	$10, $20 ; PToneL
+	.byte	$10, $20 ; PToneR
 	.byte	$40 ; PTone4
 	.byte	$80, $01 ; PVolume: low/high flag byte boundary
 	.byte	0 ; ExpVolume
-	.byte	0, 0, 0, 0 ; PAVolume
+	.byte	0, 0, 0 ; PAVolume
 	.byte	0, $04, $04 ; DropCtr, Drop1, Drop2
 	.byte	0, 0 ; CpuFrameL/H
 	.byte	0, 0, 0, 0 ; CPU digits are always transferred
@@ -436,7 +435,7 @@ display_dirty_mask:
 	@keyoff:
 		lda #$ff
 		sta CH4KEY + 0
-		sta PAVolume + 3
+		sta PAVolume + 2
 		lda #$b8
 		sta CH4VOL1 + 3
 		lda #$c0
@@ -456,9 +455,9 @@ display_dirty_mask:
 	;音量バー
 	@volume:
 		lda Volume, x
-		cmp PAVolume + 3
+		cmp PAVolume + 2
 		beq @tone
-		sta PAVolume + 3
+		sta PAVolume + 2
 		asl
 		clc
 		adc #$b8
@@ -1771,7 +1770,7 @@ init_attributes:
 		lda #$ff
 		sta PAVolume + 0
 		sta PAVolume + 1
-		sta PAVolume + 3
+		sta PAVolume + 2
 		ldx #0
 	inv:
 		sta DMA, x
@@ -2130,51 +2129,6 @@ init_attributes:
 		sta CpuH2
 		lda #88
 		sta CPUREM + 3
-		rts
-.endproc
-
-.proc pulse
-		lda #$02
-		sta $2007
-		ldx #$16
-	:	stx $2007
-		inx
-		cpx #$1a
-		bcc :-
-		ldx #$08
-		lda #$02
-	:	sta $2007
-		dex
-		bne :-
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-		rts
-.endproc
-
-.proc key
-		ldx #$46
-	:	stx $2007
-		inx
-		cpx #$5b
-		bcc :-
-		rts
-.endproc
-
-;a % DspWork
-.proc rem
-		ldx #0
-	:	cmp DspWork
-		bcc end
-		sec
-		sbc DspWork
-		inx
-		jmp :-
-	end:
 		rts
 .endproc
 
