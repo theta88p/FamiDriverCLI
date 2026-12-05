@@ -167,59 +167,274 @@ YPOS_CPU = $bf
 .code
 .endif
 
-; Only the producer sets bits; the NMI consumes them after all transfers.
-; Y: zero-page display byte address, A: new value. Preserves A and X.
-.proc update_display
-		cmp $0000, y
+; Single-byte display units compare in place. A/X/Y are preserved.
+; Flags are scratch, as with the former per-character helper.
+.macro store_display target, flag_byte, mask
+.local @done
+		cmp target
 		beq @done
-		sta $0000, y
+		sta target
 		pha
-		lda display_dirty_mask - POctHead, y
-		cpy #<(PVolume + 1)
-		bcs @high
-		ora DspDirty
-		sta DspDirty
-		bne @restore
-	@high:
-		ora DspDirty + 1
-		sta DspDirty + 1
-	@restore:
+		lda DspDirty + flag_byte
+		ora #mask
+		sta DspDirty + flag_byte
 		pla
+@done:
+.endmacro
+
+note_dirty_bits:
+	.byte	$01, $02, $04
+duty_dirty_bits:
+	.byte	$10, $20
+
+; Y: base APU text row. A blank heading means all four cells are blank.
+.proc clear_note_text
+		lda POctHead, y
+		cmp #$02
+		beq @done
+		lda #$02
+		sta POctHead, y
+		sta POctave, y
+		sta PNote, y
+		sta PSharp, y
+		lda DspDirty
+		ora note_dirty_bits, y
+		sta DspDirty
 	@done:
 		rts
 .endproc
 
-; draw_note uses DspChannel as the index of its three text rows.
-.proc update_note_display
-		pha
-		tya
-		clc
-		adc DspChannel
-		tay
-		pla
-		jmp update_display
+; A: octave tile, DspWork+3: semitone. Temporary tiles use existing scratch RAM.
+.proc make_note_text
+		sta DspWork + 4
+		ldy DspWork + 3
+		lda charmap, y
+		sta DspWork + 5
+		lda halftone, y
+		beq @natural
+		lda #$45
+		bne @sharp
+	@natural:
+		lda #$02
+	@sharp:
+		sta DspWork + 6
+		rts
 .endproc
 
-display_dirty_mask:
-	.byte	$01, $02, $04 ; POctHead
-	.byte	$01, $02, $04 ; POctave
-	.byte	$01, $02, $04 ; PNote
-	.byte	$01, $02, $04 ; PSharp
+; X: base APU text row. Compare the unit once and publish it as a whole.
+.proc update_note_text
+		jsr make_note_text
+		lda #$42
+		cmp POctHead, x
+		bne @changed
+		lda DspWork + 4
+		cmp POctave, x
+		bne @changed
+		lda DspWork + 5
+		cmp PNote, x
+		bne @changed
+		lda DspWork + 6
+		cmp PSharp, x
+		beq @done
+	@changed:
+		lda DspWork + 4
+		sta POctave, x
+		lda DspWork + 5
+		sta PNote, x
+		lda DspWork + 6
+		sta PSharp, x
+		lda #$42
+		sta POctHead, x
+		lda DspDirty
+		ora note_dirty_bits, x
+		sta DspDirty
+	@done:
+		rts
+.endproc
+
+; A: duty, Y: pulse row. Compare the two-cell unit before publishing it.
+.proc update_duty_text
+		and #$0f
+		cmp #3
+		beq @reverse
+		clc
+		adc #$2a
+		cmp PToneL, y
+		bne @normal_left
+		lda PToneR, y
+		cmp #$2e
+		beq @done
+		bne @normal_right
+	@normal_left:
+		sta PToneL, y
+	@normal_right:
+		lda #$2e
+		sta PToneR, y
+		bne @changed
+	@reverse:
+		lda #$2f
+		cmp PToneL, y
+		bne @reverse_left
+		lda PToneR, y
+		cmp #$2d
+		beq @done
+		bne @reverse_right
+	@reverse_left:
+		sta PToneL, y
+	@reverse_right:
+		lda #$2d
+		sta PToneR, y
+	@changed:
+		lda DspDirty
+		ora duty_dirty_bits, y
+		sta DspDirty
+	@done:
+		rts
+.endproc
+
+.proc clear_dpcm_address
+		lda PDpcmAddr
+		cmp #$02
+		beq @done
+		lda #$02
+		sta PDpcmAddr + 0
+		sta PDpcmAddr + 1
+		sta PDpcmAddr + 2
+		sta PDpcmAddr + 3
+		lda DspDirty + 1
+		ora #$02
+		sta DspDirty + 1
+	@done:
+		rts
+.endproc
+
+; $4012 maps to $C000 + value * $40. Hex tiles are consecutive $30-$3f.
+.proc update_dpcm_address
+		lda DpcmPlayingStart
+		tay
+		lsr
+		lsr
+		and #$0f
+		ora #$30
+		sta DspWork + 4
+		tya
+		lsr
+		lsr
+		lsr
+		lsr
+		lsr
+		lsr
+		ora #$3c
+		sta DspWork + 5
+		tya
+		asl
+		asl
+		and #$0c
+		ora #$30
+		sta DspWork + 6
+		cmp PDpcmAddr + 2
+		bne @changed
+		lda DspWork + 4
+		cmp PDpcmAddr + 1
+		bne @changed
+		lda DspWork + 5
+		cmp PDpcmAddr + 0
+		bne @changed
+		lda #$30
+		cmp PDpcmAddr + 3
+		beq @done
+	@changed:
+		lda DspWork + 4
+		sta PDpcmAddr + 1
+		lda DspWork + 5
+		sta PDpcmAddr + 0
+		lda DspWork + 6
+		sta PDpcmAddr + 2
+		lda #$30
+		sta PDpcmAddr + 3
+		lda DspDirty + 1
+		ora #$02
+		sta DspDirty + 1
+	@done:
+		rts
+.endproc
+
+.proc update_drop_text
+		lda DropCtr
+		and #$0f
+		ora #$30
+		tay
+		lda DropCtr
+		lsr
+		lsr
+		lsr
+		lsr
+		ora #$30
+		cmp Drop1
+		bne @changed
+		cpy Drop2
+		beq @done
+	@changed:
+		sta Drop1
+		sty Drop2
+		lda DspDirty + 1
+		ora #$04
+		sta DspDirty + 1
+	@done:
+		rts
+.endproc
+
 .ifdef FDS
-	.byte	$08, $08, $08, $08 ; FDS note
+.proc clear_fds_note_text
+		lda PExpOctHead
+		cmp #$02
+		beq @done
+		lda #$02
+		sta PExpOctHead
+		sta PExpOctave
+		sta PExpNote
+		sta PExpSharp
+		lda DspDirty
+		ora #$08
+		sta DspDirty
+	@done:
+		rts
+.endproc
+
+.proc update_fds_note_text
+		lda DspWork + 2
+		bmi clear_fds_note_text
+		clc
+		adc #$30
+		jsr make_note_text
+		lda #$42
+		cmp PExpOctHead
+		bne @changed
+		lda DspWork + 4
+		cmp PExpOctave
+		bne @changed
+		lda DspWork + 5
+		cmp PExpNote
+		bne @changed
+		lda DspWork + 6
+		cmp PExpSharp
+		beq @done
+	@changed:
+		lda DspWork + 4
+		sta PExpOctave
+		lda DspWork + 5
+		sta PExpNote
+		lda DspWork + 6
+		sta PExpSharp
+		lda #$42
+		sta PExpOctHead
+		lda DspDirty
+		ora #$08
+		sta DspDirty
+	@done:
+		rts
+.endproc
 .endif
-	.byte	$10, $20 ; PToneL
-	.byte	$10, $20 ; PToneR
-	.byte	$40 ; PTone4
-	.byte	$80, $01 ; PVolume: low/high flag byte boundary
-	.byte	0 ; ExpVolume
-	.byte	0, 0, 0 ; PAVolume
-	.byte	0, $04, $04 ; DropCtr, Drop1, Drop2
-	.byte	0, 0 ; CpuFrameL/H
-	.byte	0, 0, 0, 0 ; CPU digits are always transferred
-	.byte	$08 ; CpuBar
-	.byte	$02, $02, $02, $02 ; PDpcmAddr
-.assert * - display_dirty_mask = PDpcmAddr + 4 - POctHead, error, "Display dirty mask layout"
 
 .proc dsp_main
 	start:
@@ -249,15 +464,8 @@ display_dirty_mask:
 		sta CH1VOL2 + 0
 		sta CH1VOL3 + 0
 		sta CH1VOL4 + 0
-		lda #$02
-		ldy #<(POctHead + 0)
-		jsr update_display
-		ldy #<(POctave + 0)
-		jsr update_display
-		ldy #<(PNote + 0)
-		jsr update_display
-		ldy #<(PSharp + 0)
-		jsr update_display
+		ldy #0
+		jsr clear_note_text
 		jmp ch02
 	;発音中の場合
 	@keyon:
@@ -286,25 +494,8 @@ display_dirty_mask:
 	;Duty
 	@duty:
 		lda Tone, x
-		and #$0f
-		cmp #3
-		beq @rev
-		clc
-		adc #$2a
-		ldy #<(PToneL + 0)
-		jsr update_display
-		lda #$2e
-		ldy #<(PToneR + 0)
-		jsr update_display
-		jmp ch02
-	@rev:
-		clc
-		adc #$2a
-		ldy #<(PToneR + 0)
-		jsr update_display
-		lda #$2f
-		ldy #<(PToneL + 0)
-		jsr update_display
+		ldy #0
+		jsr update_duty_text
 
 	;----------------ch2----------------
 	ch02:
@@ -327,15 +518,8 @@ display_dirty_mask:
 		sta CH2VOL3 + 3
 		lda #$d0
 		sta CH2VOL4 + 3
-		lda #$02
-		ldy #<(POctHead + 1)
-		jsr update_display
-		ldy #<(POctave + 1)
-		jsr update_display
-		ldy #<(PNote + 1)
-		jsr update_display
-		ldy #<(PSharp + 1)
-		jsr update_display
+		ldy #1
+		jsr clear_note_text
 		jmp ch03
 	;発音中の場合
 	@keyon:
@@ -364,25 +548,8 @@ display_dirty_mask:
 	;Duty
 	@duty:
 		lda Tone, x
-		and #$0f
-		cmp #3
-		beq @rev
-		clc
-		adc #$2a
-		ldy #<(PToneL + 1)
-		jsr update_display
-		lda #$2e
-		ldy #<(PToneR + 1)
-		jsr update_display
-		jmp ch03
-	@rev:
-		clc
-		adc #$2a
-		ldy #<(PToneR + 1)
-		jsr update_display
-		lda #$2f
-		ldy #<(PToneL + 1)
-		jsr update_display
+		ldy #1
+		jsr update_duty_text
 
 	;----------------ch3----------------
 	ch03:
@@ -400,17 +567,9 @@ display_dirty_mask:
 		beq :+
 		sec
 		sbc #1
-		ldy #<(PVolume + 0)
-		jsr update_display
-	:	lda #$02
-		ldy #<(POctHead + 2)
-		jsr update_display
-		ldy #<(POctave + 2)
-		jsr update_display
-		ldy #<(PNote + 2)
-		jsr update_display
-		ldy #<(PSharp + 2)
-		jsr update_display
+		store_display PVolume + 0, 0, $80
+	:	ldy #2
+		jsr clear_note_text
 		jmp ch04
 	;発音中の場合
 	@keyon:
@@ -420,8 +579,7 @@ display_dirty_mask:
 	;音量バー
 	@volume:
 		lda #4
-		ldy #<(PVolume + 0)
-		jsr update_display
+		store_display PVolume + 0, 0, $80
 
 	;----------------ch4----------------
 	ch04:
@@ -477,13 +635,11 @@ display_dirty_mask:
 		and #$0f
 		bne @p
 		lda #$41
-		ldy #<(PTone4)
-		jsr update_display
+		store_display PTone4, 0, $40
 		jmp ch05
 	@p:
 		lda #$43
-		ldy #<(PTone4)
-		jsr update_display
+		store_display PTone4, 0, $40
 	
 	;----------------ch5----------------
 	ch05:
@@ -497,19 +653,10 @@ display_dirty_mask:
 		beq :+
 		sec
 		sbc #1
-		ldy #<(PVolume + 1)
-		jsr update_display
+		store_display PVolume + 1, 1, $01
 	:	lda #$ff
 		sta CH5KEY + 0
-		lda #$02
-		ldy #<(PDpcmAddr + 0)
-		jsr update_display
-		ldy #<(PDpcmAddr + 1)
-		jsr update_display
-		ldy #<(PDpcmAddr + 2)
-		jsr update_display
-		ldy #<(PDpcmAddr + 3)
-		jsr update_display
+		jsr clear_dpcm_address
 		jmp exp
 	;発音中の場合
 	@keyon:
@@ -520,40 +667,9 @@ display_dirty_mask:
 		sta CH5KEY + 0
 	@volume:
 		lda #4
-		ldy #<(PVolume + 1)
-		jsr update_display
+		store_display PVolume + 1, 1, $01
 
-		; Convert the $4012 value to a CPU address ($C000 + value * $40).
-		lda DpcmPlayingStart
-		lsr
-		lsr
-		sta DspWork
-		and #$0f
-		tax
-		lda HexDigits, x
-		ldy #<(PDpcmAddr + 1)
-		jsr update_display
-		lda DspWork
-		lsr
-		lsr
-		lsr
-		lsr
-		ora #$0c
-		tax
-		lda HexDigits, x
-		ldy #<(PDpcmAddr + 0)
-		jsr update_display
-		lda DpcmPlayingStart
-		asl
-		asl
-		and #$0c
-		tax
-		lda HexDigits, x
-		ldy #<(PDpcmAddr + 2)
-		jsr update_display
-		lda HexDigits
-		ldy #<(PDpcmAddr + 3)
-		jsr update_display
+		jsr update_dpcm_address
 
 	exp:
 .ifdef VRC6
@@ -1067,54 +1183,13 @@ display_dirty_mask:
 	@keyoff:
 		lda #$ff
 		sta EXP1KEY + 0
-		lda #$02
-		ldy #<(PExpOctHead)
-		jsr update_display
-		ldy #<(PExpOctave)
-		jsr update_display
-		ldy #<(PExpNote)
-		jsr update_display
-		ldy #<(PExpSharp)
-		jsr update_display
+		jsr clear_fds_note_text
 		lda #0
 		jmp @sum_volume
 	;発音中の場合
 	@keyon:
 		jsr freq2note_fds
-		lda DspWork + 2
-		bmi @blank_note
-		clc
-		adc #$30
-		ldy #<(PExpOctave)
-		jsr update_display
-		ldy DspWork + 3
-		lda charmap, y
-		ldy #<(PExpNote)
-		jsr update_display
-		ldy DspWork + 3
-		lda halftone, y
-		beq @natural_note
-		lda #$45
-		bne @write_sharp
-	@natural_note:
-		lda #$02
-	@write_sharp:
-		ldy #<(PExpSharp)
-		jsr update_display
-		lda #$42
-		ldy #<(PExpOctHead)
-		jsr update_display
-		jmp @draw_note
-	@blank_note:
-		lda #$02
-		ldy #<(PExpOctHead)
-		jsr update_display
-		ldy #<(PExpOctave)
-		jsr update_display
-		ldy #<(PExpNote)
-		jsr update_display
-		ldy #<(PExpSharp)
-		jsr update_display
+		jsr update_fds_note_text
 	@draw_note:
 		ldy #3
 		jsr draw_note
@@ -1138,21 +1213,7 @@ display_dirty_mask:
 
 	cpu:
 		;ドロップカウンタ表示
-		lda DropCtr
-		lsr
-		lsr
-		lsr
-		lsr
-		tax
-		lda HexDigits, x
-		ldy #<(Drop1)
-		jsr update_display
-		lda DropCtr
-		and #%00001111
-		tax
-		lda HexDigits, x
-		ldy #<(Drop2)
-		jsr update_display
+		jsr update_drop_text
 		;残りCPU時間
 		;上位バイト
 		lda CpuFrameH
@@ -1187,13 +1248,11 @@ display_dirty_mask:
 		cmp #$10
 		bcc @cpu_bar_position
 		lda #$10
-		ldy #<(CpuBar)
-		jsr update_display
+		store_display CpuBar, 1, $08
 		lda #88 + 16 * 8
 		jmp @cpu_marker_position
 	@cpu_bar_position:
-		ldy #<(CpuBar)
-		jsr update_display	;ここで保存しないとズレる
+		store_display CpuBar, 1, $08	;ここで保存しないとズレる
 		asl
 		asl
 		asl
@@ -1282,27 +1341,14 @@ display_dirty_mask:
 		lda DspWork
 		clc
 		adc #$30
-		ldy #<(POctave)
-		jsr update_note_display
-		ldy DspWork + 3
-		lda charmap, y
-		ldy #<(PNote)
-		jsr update_note_display
-		lda #$42
-		ldy #<(POctHead)
-		jsr update_note_display
+		jsr update_note_text
 
 	@note_shape:
 		lda DspWork + 3
 		tay
 		lda halftone, y
 		bne @half
-		lda #$02
-		cpx #3
-		bcs :+
-		ldy #<(PSharp)
-		jsr update_note_display
-	:	lda DspWork + 3
+		lda DspWork + 3
 		cmp #4
 		beq @square
 		cmp #11
@@ -1318,12 +1364,7 @@ display_dirty_mask:
 		sta CH1KEY + 2, y
 		jmp @end
 	@half:
-		lda #$45
-		cpx #3
-		bcs :+
-		ldy #<(PSharp)
-		jsr update_note_display
-	:	ldy note_oam_offset, x
+		ldy note_oam_offset, x
 		lda #$5e
 		sta CH1KEY + 1, y
 		lda note_palette, x
@@ -2102,26 +2143,11 @@ init_attributes:
 
 .proc drop_inc
 		inc DropCtr
-		lda DropCtr
-		lsr
-		lsr
-		lsr
-		lsr
-		tax
-		lda HexDigits, x
-		ldy #<(Drop1)
-		jsr update_display
-		lda DropCtr
-		and #%00001111
-		tax
-		lda HexDigits, x
-		ldy #<(Drop2)
-		jsr update_display
+		jsr update_drop_text
 		lda #0
 		sta CpuFrameL
 		sta CpuFrameH
-		ldy #<(CpuBar)
-		jsr update_display
+		store_display CpuBar, 1, $08
 		lda #$30
 		sta CpuL1
 		sta CpuL2
