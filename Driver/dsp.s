@@ -2520,7 +2520,7 @@ init_attributes:
 
 	@normalize_low:
 		ldy #0
-		jsr cmp_n163_freq_base
+		jsr cmp_n163_freq_entry
 		bcs @normalize_high
 		asl DspWork
 		rol DspWork + 1
@@ -2538,10 +2538,18 @@ init_attributes:
 		jmp @normalize_high
 
 	@find_note:
-		lda #0			;補正済み12音表を二分探索する
-		sta DspWork + 3		;low
+		; Each record has 36 bytes of audio periods followed by 36 bytes of
+		; midpoint boundaries. The compiler uses the same corrected periods.
+		clc
+		lda DspWork + 5
+		adc #36
+		sta DspWork + 5
+		bcc :+
+		inc DspWork + 6
+	:	lda #0
+		sta DspWork + 3		; low
 		lda #12
-		sta DspWork + 7		;high
+		sta DspWork + 7		; high
 	@binary_loop:
 		lda DspWork + 3
 		cmp DspWork + 7
@@ -2549,12 +2557,12 @@ init_attributes:
 		clc
 		adc DspWork + 7
 		lsr
-		sta DspWork + 9		;mid
+		sta DspWork + 9		; mid
 		asl
 		clc
 		adc DspWork + 9
 		tay
-		jsr cmp_n163_freq_base
+		jsr cmp_n163_freq_entry
 		bcc @binary_lower
 		lda DspWork + 9
 		clc
@@ -2566,53 +2574,6 @@ init_attributes:
 		sta DspWork + 7
 		jmp @binary_loop
 	@binary_done:
-		dec DspWork + 3		;low - 1が直下の音名
-
-		lda DspWork + 3		;次の音との中点を作る
-		cmp #11
-		beq @next_octave_c
-		clc
-		adc #1
-		sta DspWork + 9
-		asl
-		clc
-		adc DspWork + 9
-		tay
-		lda (DspWork + 5), y
-		sta DspWork + 7
-		iny
-		lda (DspWork + 5), y
-		sta DspWork + 8
-		iny
-		lda (DspWork + 5), y
-		sta DspWork + 9
-		jmp @add_current_note
-	@next_octave_c:
-		jsr @load_next_c
-	@add_current_note:
-		lda DspWork + 3
-		asl
-		clc
-		adc DspWork + 3
-		tay
-		clc
-		lda DspWork + 7
-		adc (DspWork + 5), y
-		sta DspWork + 7
-		iny
-		lda DspWork + 8
-		adc (DspWork + 5), y
-		sta DspWork + 8
-		iny
-		lda DspWork + 9
-		adc (DspWork + 5), y
-		sta DspWork + 9
-		lsr DspWork + 9
-		ror DspWork + 8
-		ror DspWork + 7
-		jsr cmp_n163_freq_limit
-		bcc @done
-		inc DspWork + 3
 		lda DspWork + 3
 		cmp #12
 		bcc @done
@@ -2640,7 +2601,7 @@ init_attributes:
 		rts
 .endproc
 
-.proc cmp_n163_freq_base
+.proc cmp_n163_freq_entry
 		iny
 		iny
 		lda DspWork + 2

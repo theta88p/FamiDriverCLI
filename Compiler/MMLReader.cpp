@@ -227,6 +227,16 @@ void MMLReader::readMML()
             0x01c837, 0x01e35a, 0x020016, 0x021e89
         };
 
+        static constexpr int n163NoteCount = sizeof(n163BaseFreq) / sizeof(n163BaseFreq[0]);
+        static constexpr int n163PitchTableBytes = n163NoteCount * 3;
+        static constexpr int n163FreqTableBytes = n163PitchTableBytes * 2;
+        auto appendN163Frequency = [&](unsigned int frequency)
+        {
+            body.push_back(static_cast<unsigned char>(frequency));
+            body.push_back(static_cast<unsigned char>(frequency >> 8));
+            body.push_back(static_cast<unsigned char>(frequency >> 16));
+        };
+
         std::vector<unsigned char> uniqueLengthUnits;
         n163FreqTableOffsets.clear();
         auto addLengthUnits = [&](unsigned char lengthUnits)
@@ -235,7 +245,7 @@ void MMLReader::readMML()
             {
                 return;
             }
-            n163FreqTableOffsets[lengthUnits] = static_cast<int>(uniqueLengthUnits.size()) * 36;
+            n163FreqTableOffsets[lengthUnits] = static_cast<int>(uniqueLengthUnits.size()) * n163FreqTableBytes;
             uniqueLengthUnits.push_back(lengthUnits);
         };
 
@@ -257,14 +267,20 @@ void MMLReader::readMML()
             n163FreqTableBaseAddresses[channelCount] = totalpos;
             for (unsigned char lengthUnits : uniqueLengthUnits)
             {
-                for (unsigned int baseFreq : n163BaseFreq)
+                unsigned int frequencies[n163NoteCount];
+                for (int note = 0; note < n163NoteCount; note++)
                 {
-                    unsigned int freq = (baseFreq * lengthUnits * channelCount) >> 3;
-                    body.push_back(static_cast<unsigned char>(freq));
-                    body.push_back(static_cast<unsigned char>(freq >> 8));
-                    body.push_back(static_cast<unsigned char>(freq >> 16));
+                    frequencies[note] = (n163BaseFreq[note] * lengthUnits * channelCount) >> 3;
+                    appendN163Frequency(frequencies[note]);
                 }
-                totalpos += sizeof(n163BaseFreq) / sizeof(n163BaseFreq[0]) * 3;
+                // Keep the audio pitch table first, followed by 12 DSP note boundaries.
+                // Match the runtime's integer midpoint rounding, including B -> next C.
+                for (int note = 0; note < n163NoteCount; note++)
+                {
+                    unsigned int next = note + 1 < n163NoteCount ? frequencies[note + 1] : frequencies[0] * 2;
+                    appendN163Frequency((frequencies[note] + next) >> 1);
+                }
+                totalpos += n163FreqTableBytes;
             }
         }
     }
