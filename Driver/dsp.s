@@ -94,6 +94,7 @@ CpuH1:			.res	1
 CpuH2:			.res	1
 CpuBar:			.res	1
 PDpcmAddr:		.res	4
+DspDirty:		.res	2
 
 DMA = $0700
 
@@ -167,6 +168,60 @@ YPOS_CPU = $bf
 .code
 .endif
 
+; Only the producer sets bits; the NMI consumes them after all transfers.
+; Y: zero-page display byte address, A: new value. Preserves A and X.
+.proc update_display
+		cmp $0000, y
+		beq @done
+		sta $0000, y
+		pha
+		lda display_dirty_mask - POctHead, y
+		cpy #<(PVolume + 1)
+		bcs @high
+		ora DspDirty
+		sta DspDirty
+		bne @restore
+	@high:
+		ora DspDirty + 1
+		sta DspDirty + 1
+	@restore:
+		pla
+	@done:
+		rts
+.endproc
+
+; draw_note uses DspChannel as the index of its three text rows.
+.proc update_note_display
+		pha
+		tya
+		clc
+		adc DspChannel
+		tay
+		pla
+		jmp update_display
+.endproc
+
+display_dirty_mask:
+	.byte	$01, $02, $04 ; POctHead
+	.byte	$01, $02, $04 ; POctave
+	.byte	$01, $02, $04 ; PNote
+	.byte	$01, $02, $04 ; PSharp
+.ifdef FDS
+	.byte	$08, $08, $08, $08 ; FDS note
+.endif
+	.byte	$10, $20, 0 ; PToneL
+	.byte	$10, $20, 0 ; PToneR
+	.byte	$40 ; PTone4
+	.byte	$80, $01 ; PVolume: low/high flag byte boundary
+	.byte	0 ; ExpVolume
+	.byte	0, 0, 0, 0 ; PAVolume
+	.byte	0, $04, $04 ; DropCtr, Drop1, Drop2
+	.byte	0, 0 ; CpuFrameL/H
+	.byte	0, 0, 0, 0 ; CPU digits are always transferred
+	.byte	$08 ; CpuBar
+	.byte	$02, $02, $02, $02 ; PDpcmAddr
+.assert * - display_dirty_mask = PDpcmAddr + 4 - POctHead, error, "Display dirty mask layout"
+
 .proc dsp_main
 	start:
 	;----------------ch1----------------
@@ -196,10 +251,14 @@ YPOS_CPU = $bf
 		sta CH1VOL3 + 0
 		sta CH1VOL4 + 0
 		lda #$02
-		sta POctHead + 0
-		sta POctave + 0
-		sta PNote + 0
-		sta PSharp + 0
+		ldy #<(POctHead + 0)
+		jsr update_display
+		ldy #<(POctave + 0)
+		jsr update_display
+		ldy #<(PNote + 0)
+		jsr update_display
+		ldy #<(PSharp + 0)
+		jsr update_display
 		jmp ch02
 	;発音中の場合
 	@keyon:
@@ -233,16 +292,20 @@ YPOS_CPU = $bf
 		beq @rev
 		clc
 		adc #$2a
-		sta PToneL + 0
+		ldy #<(PToneL + 0)
+		jsr update_display
 		lda #$2e
-		sta PToneR + 0
+		ldy #<(PToneR + 0)
+		jsr update_display
 		jmp ch02
 	@rev:
 		clc
 		adc #$2a
-		sta PToneR + 0
+		ldy #<(PToneR + 0)
+		jsr update_display
 		lda #$2f
-		sta PToneL + 0
+		ldy #<(PToneL + 0)
+		jsr update_display
 
 	;----------------ch2----------------
 	ch02:
@@ -266,10 +329,14 @@ YPOS_CPU = $bf
 		lda #$d0
 		sta CH2VOL4 + 3
 		lda #$02
-		sta POctHead + 1
-		sta POctave + 1
-		sta PNote + 1
-		sta PSharp + 1
+		ldy #<(POctHead + 1)
+		jsr update_display
+		ldy #<(POctave + 1)
+		jsr update_display
+		ldy #<(PNote + 1)
+		jsr update_display
+		ldy #<(PSharp + 1)
+		jsr update_display
 		jmp ch03
 	;発音中の場合
 	@keyon:
@@ -303,16 +370,20 @@ YPOS_CPU = $bf
 		beq @rev
 		clc
 		adc #$2a
-		sta PToneL + 1
+		ldy #<(PToneL + 1)
+		jsr update_display
 		lda #$2e
-		sta PToneR + 1
+		ldy #<(PToneR + 1)
+		jsr update_display
 		jmp ch03
 	@rev:
 		clc
 		adc #$2a
-		sta PToneR + 1
+		ldy #<(PToneR + 1)
+		jsr update_display
 		lda #$2f
-		sta PToneL + 1
+		ldy #<(PToneL + 1)
+		jsr update_display
 
 	;----------------ch3----------------
 	ch03:
@@ -328,12 +399,19 @@ YPOS_CPU = $bf
 		sta CH3KEY + 0
 		lda PVolume + 0
 		beq :+
-		dec PVolume + 0
+		sec
+		sbc #1
+		ldy #<(PVolume + 0)
+		jsr update_display
 	:	lda #$02
-		sta POctHead + 2
-		sta POctave + 2
-		sta PNote + 2
-		sta PSharp + 2
+		ldy #<(POctHead + 2)
+		jsr update_display
+		ldy #<(POctave + 2)
+		jsr update_display
+		ldy #<(PNote + 2)
+		jsr update_display
+		ldy #<(PSharp + 2)
+		jsr update_display
 		jmp ch04
 	;発音中の場合
 	@keyon:
@@ -343,7 +421,8 @@ YPOS_CPU = $bf
 	;音量バー
 	@volume:
 		lda #4
-		sta PVolume + 0
+		ldy #<(PVolume + 0)
+		jsr update_display
 
 	;----------------ch4----------------
 	ch04:
@@ -399,11 +478,13 @@ YPOS_CPU = $bf
 		and #$0f
 		bne @p
 		lda #$41
-		sta PTone4
+		ldy #<(PTone4)
+		jsr update_display
 		jmp ch05
 	@p:
 		lda #$43
-		sta PTone4
+		ldy #<(PTone4)
+		jsr update_display
 	
 	;----------------ch5----------------
 	ch05:
@@ -415,14 +496,21 @@ YPOS_CPU = $bf
 		bne @keyon
 		lda PVolume + 1
 		beq :+
-		dec PVolume + 1
+		sec
+		sbc #1
+		ldy #<(PVolume + 1)
+		jsr update_display
 	:	lda #$ff
 		sta CH5KEY + 0
 		lda #$02
-		sta PDpcmAddr + 0
-		sta PDpcmAddr + 1
-		sta PDpcmAddr + 2
-		sta PDpcmAddr + 3
+		ldy #<(PDpcmAddr + 0)
+		jsr update_display
+		ldy #<(PDpcmAddr + 1)
+		jsr update_display
+		ldy #<(PDpcmAddr + 2)
+		jsr update_display
+		ldy #<(PDpcmAddr + 3)
+		jsr update_display
 		jmp exp
 	;発音中の場合
 	@keyon:
@@ -433,18 +521,20 @@ YPOS_CPU = $bf
 		sta CH5KEY + 0
 	@volume:
 		lda #4
-		sta PVolume + 1
+		ldy #<(PVolume + 1)
+		jsr update_display
 
 		; Convert the $4012 value to a CPU address ($C000 + value * $40).
 		lda DpcmPlayingStart
 		lsr
 		lsr
-		tay
+		sta DspWork
 		and #$0f
 		tax
 		lda HexDigits, x
-		sta PDpcmAddr + 1
-		tya
+		ldy #<(PDpcmAddr + 1)
+		jsr update_display
+		lda DspWork
 		lsr
 		lsr
 		lsr
@@ -452,16 +542,19 @@ YPOS_CPU = $bf
 		ora #$0c
 		tax
 		lda HexDigits, x
-		sta PDpcmAddr + 0
+		ldy #<(PDpcmAddr + 0)
+		jsr update_display
 		lda DpcmPlayingStart
 		asl
 		asl
 		and #$0c
 		tax
 		lda HexDigits, x
-		sta PDpcmAddr + 2
+		ldy #<(PDpcmAddr + 2)
+		jsr update_display
 		lda HexDigits
-		sta PDpcmAddr + 3
+		ldy #<(PDpcmAddr + 3)
+		jsr update_display
 
 	exp:
 .ifdef VRC6
@@ -976,10 +1069,14 @@ YPOS_CPU = $bf
 		lda #$ff
 		sta EXP1KEY + 0
 		lda #$02
-		sta PExpOctHead
-		sta PExpOctave
-		sta PExpNote
-		sta PExpSharp
+		ldy #<(PExpOctHead)
+		jsr update_display
+		ldy #<(PExpOctave)
+		jsr update_display
+		ldy #<(PExpNote)
+		jsr update_display
+		ldy #<(PExpSharp)
+		jsr update_display
 		lda #0
 		jmp @sum_volume
 	;発音中の場合
@@ -989,10 +1086,13 @@ YPOS_CPU = $bf
 		bmi @blank_note
 		clc
 		adc #$30
-		sta PExpOctave
+		ldy #<(PExpOctave)
+		jsr update_display
 		ldy DspWork + 3
 		lda charmap, y
-		sta PExpNote
+		ldy #<(PExpNote)
+		jsr update_display
+		ldy DspWork + 3
 		lda halftone, y
 		beq @natural_note
 		lda #$45
@@ -1000,16 +1100,22 @@ YPOS_CPU = $bf
 	@natural_note:
 		lda #$02
 	@write_sharp:
-		sta PExpSharp
+		ldy #<(PExpSharp)
+		jsr update_display
 		lda #$42
-		sta PExpOctHead
+		ldy #<(PExpOctHead)
+		jsr update_display
 		jmp @draw_note
 	@blank_note:
 		lda #$02
-		sta PExpOctHead
-		sta PExpOctave
-		sta PExpNote
-		sta PExpSharp
+		ldy #<(PExpOctHead)
+		jsr update_display
+		ldy #<(PExpOctave)
+		jsr update_display
+		ldy #<(PExpNote)
+		jsr update_display
+		ldy #<(PExpSharp)
+		jsr update_display
 	@draw_note:
 		ldy #3
 		jsr draw_note
@@ -1040,12 +1146,14 @@ YPOS_CPU = $bf
 		lsr
 		tax
 		lda HexDigits, x
-		sta Drop1
+		ldy #<(Drop1)
+		jsr update_display
 		lda DropCtr
 		and #%00001111
 		tax
 		lda HexDigits, x
-		sta Drop2
+		ldy #<(Drop2)
+		jsr update_display
 		;残りCPU時間
 		;上位バイト
 		lda CpuFrameH
@@ -1080,11 +1188,13 @@ YPOS_CPU = $bf
 		cmp #$10
 		bcc @cpu_bar_position
 		lda #$10
-		sta CpuBar
+		ldy #<(CpuBar)
+		jsr update_display
 		lda #88 + 16 * 8
 		jmp @cpu_marker_position
 	@cpu_bar_position:
-		sta CpuBar	;ここで保存しないとズレる
+		ldy #<(CpuBar)
+		jsr update_display	;ここで保存しないとズレる
 		asl
 		asl
 		asl
@@ -1173,12 +1283,15 @@ YPOS_CPU = $bf
 		lda DspWork
 		clc
 		adc #$30
-		sta POctave, x
+		ldy #<(POctave)
+		jsr update_note_display
 		ldy DspWork + 3
 		lda charmap, y
-		sta PNote, x
+		ldy #<(PNote)
+		jsr update_note_display
 		lda #$42
-		sta POctHead, x
+		ldy #<(POctHead)
+		jsr update_note_display
 
 	@note_shape:
 		lda DspWork + 3
@@ -1188,7 +1301,8 @@ YPOS_CPU = $bf
 		lda #$02
 		cpx #3
 		bcs :+
-		sta PSharp, x
+		ldy #<(PSharp)
+		jsr update_note_display
 	:	lda DspWork + 3
 		cmp #4
 		beq @square
@@ -1208,7 +1322,8 @@ YPOS_CPU = $bf
 		lda #$45
 		cpx #3
 		bcs :+
-		sta PSharp, x
+		ldy #<(PSharp)
+		jsr update_note_display
 	:	ldy note_oam_offset, x
 		lda #$5e
 		sta CH1KEY + 1, y
@@ -1267,6 +1382,9 @@ vrc7_dsp_channel:
 		lda __c
 		sta $2007
 		;----------------ch1----------------
+		lda DspDirty + 0
+		and #$01
+		beq @skip_note1
 		lda #$20
 		sta $2006
 		lda #$d1
@@ -1279,6 +1397,10 @@ vrc7_dsp_channel:
 		sta $2007
 		lda PSharp + 0
 		sta $2007
+	@skip_note1:
+		lda DspDirty + 0
+		and #$10
+		beq @skip_duty1
 		lda #$20
 		sta $2006
 		lda #$ce
@@ -1287,7 +1409,11 @@ vrc7_dsp_channel:
 		sta $2007
 		lda PToneR + 0
 		sta $2007
+	@skip_duty1:
 		;----------------ch2----------------
+		lda DspDirty + 0
+		and #$02
+		beq @skip_note2
 		lda #$21
 		sta $2006
 		lda #$31
@@ -1300,6 +1426,10 @@ vrc7_dsp_channel:
 		sta $2007
 		lda PSharp + 1
 		sta $2007
+	@skip_note2:
+		lda DspDirty + 0
+		and #$20
+		beq @skip_duty2
 		lda #$21
 		sta $2006
 		lda #$2e
@@ -1308,7 +1438,11 @@ vrc7_dsp_channel:
 		sta $2007
 		lda PToneR + 1
 		sta $2007
+	@skip_duty2:
 		;----------------ch3----------------
+		lda DspDirty + 0
+		and #$04
+		beq @skip_note3
 		lda #$21
 		sta $2006
 		lda #$91
@@ -1321,8 +1455,12 @@ vrc7_dsp_channel:
 		sta $2007
 		lda PSharp + 2
 		sta $2007
+	@skip_note3:
 .ifdef FDS
 		;----------------FDS----------------
+		lda DspDirty + 0
+		and #$08
+		beq @skip_fds_note
 		lda #$21
 		sta $2006
 		lda #$f1
@@ -1335,19 +1473,31 @@ vrc7_dsp_channel:
 		sta $2007
 		lda PExpSharp
 		sta $2007
+	@skip_fds_note:
 .endif
+		lda DspDirty + 0
+		and #$80
+		beq @skip_volume0
 		lda #$21
 		ldy #$97
 		ldx PVolume + 0
 		jsr write_volume_bar
+	@skip_volume0:
 		;----------------ch4----------------
+		lda DspDirty + 0
+		and #$40
+		beq @skip_noise_tone
 		lda #$22
 		sta $2006
 		lda #$4b
 		sta $2006
 		lda PTone4
 		sta $2007
+	@skip_noise_tone:
 		;----------------ch5----------------
+		lda DspDirty + 1
+		and #$02
+		beq @skip_dpcm_address
 		lda #$22
 		sta $2006
 		lda #$ab
@@ -1359,11 +1509,19 @@ vrc7_dsp_channel:
 		inx
 		cpx #4
 		bcc @address
+	@skip_dpcm_address:
+		lda DspDirty + 1
+		and #$01
+		beq @skip_volume1
 		lda #$22
 		ldy #$b7
 		ldx PVolume + 1
 		jsr write_volume_bar
+	@skip_volume1:
 		;ドロップカウンタ表示
+		lda DspDirty + 1
+		and #$04
+		beq @skip_drop
 		lda #$23
 		sta $2006
 		lda #$07
@@ -1372,6 +1530,7 @@ vrc7_dsp_channel:
 		sta $2007
 		lda Drop2
 		sta $2007
+	@skip_drop:
 		;残りCPU時間
 		lda #$23
 		sta $2006
@@ -1386,6 +1545,9 @@ vrc7_dsp_channel:
 		lda CpuL1
 		sta $2007
 		;残りCPUバー
+		lda DspDirty + 1
+		and #$08
+		beq @skip_cpu_bar
 		lda #$23
 		sta $2006
 		lda #$2b
@@ -1404,7 +1566,11 @@ vrc7_dsp_channel:
 		inx
 		cpx #$11
 		bcc @cpu_bar
+	@skip_cpu_bar:
 	end:
+		lda #0
+		sta DspDirty
+		sta DspDirty + 1
 		; Align OAM before the NMI handler transfers sprites.
 		lda #0
 		sta $2003
@@ -1430,6 +1596,135 @@ vrc7_dsp_channel:
 		rts
 .endproc
 
+
+; Static background packets: address high/low, count, then literal tiles.
+; A count with bit 7 set repeats one tile; a zero address high ends the stream.
+.proc init_ppu_blocks
+		stx DspWork
+		sta DspWork + 1
+		ldy #0
+	@block:
+		jsr init_ppu_next
+		beq @done
+		sta $2006
+		jsr init_ppu_next
+		sta $2006
+		jsr init_ppu_next
+		tax
+		bmi @repeat
+	@literal:
+		jsr init_ppu_next
+		sta $2007
+		dex
+		bne @literal
+		jmp @block
+	@repeat:
+		txa
+		and #$7f
+		tax
+		jsr init_ppu_next
+	@fill:
+		sta $2007
+		dex
+		bne @fill
+		jmp @block
+	@done:
+		ldy #0
+		rts
+.endproc
+
+.proc init_ppu_next
+		lda (DspWork), y
+		iny
+		bne :+
+		inc DspWork + 1
+	:	cmp #0
+		rts
+.endproc
+
+init_background:
+	.byte	$20, $00, $ff, $00
+	.byte	$20, $7f, $01, $00
+	.byte	$20, $80, $a0, $0a
+	.byte	$20, $a0, $ff, $02
+	.byte	$21, $1f, $ff, $02
+	.byte	$21, $9e, $ff, $02
+	.byte	$22, $1d, $ff, $02
+	.byte	$22, $9c, $ff, $02
+	.byte	$23, $1b, $c5, $02
+	.byte	$23, $60, $a0, $03
+	.byte	$23, $80, $c0, $00
+	.byte	$20, $66, $06, $04, $05, $06, $07, $08, $09
+	.byte	$20, $73, $08, $30, $30, $3a, $30, $30, $3a, $30, $30
+	.byte	$20, $c6, $08, $0b, $0c, $0d, $02, $16, $17, $18, $19
+	.byte	$20, $ce, $88, $02
+	.byte	$20, $d6, $01, $28
+	.byte	$20, $d7, $84, $29
+	.byte	$20, $d6, $01, $28
+	.byte	$20, $e6, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$21, $26, $08, $0b, $0e, $0f, $02, $16, $17, $18, $19
+	.byte	$21, $2e, $88, $02
+	.byte	$21, $36, $01, $28
+	.byte	$21, $37, $84, $29
+	.byte	$21, $36, $01, $28
+	.byte	$21, $46, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$21, $86, $0a, $0b, $10, $11, $02, $1a, $1b, $1c, $1d, $1e, $1f
+	.byte	$21, $96, $01, $28
+	.byte	$21, $a6, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$21, $e6, $04, $0b, $60, $61, $62
+	.byte	$22, $06, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$22, $46, $03, $0b, $12, $13
+	.byte	$22, $56, $01, $28
+	.byte	$22, $57, $84, $29
+	.byte	$22, $66, $05, $20, $21, $22, $23, $02
+	.byte	$22, $6b, $90, $5b
+	.byte	$22, $a6, $03, $0b, $14, $15
+	.byte	$22, $b6, $01, $28
+	.byte	$22, $c6, $05, $24, $25, $26, $27, $02
+	.byte	$22, $cb, $90, $5b
+	.byte	$23, $06, $01, $3d
+.ifdef VRC6
+	.byte	$21, $ea, $03, $63, $64, $65
+	.byte	$21, $f6, $01, $28
+	.byte	$21, $f7, $84, $29
+.endif
+.ifdef VRC7
+	.byte	$21, $ea, $03, $76, $77, $78
+	.byte	$21, $f6, $01, $28
+	.byte	$21, $f7, $84, $29
+.endif
+.ifdef MMC5
+	.byte	$21, $ea, $04, $66, $67, $68, $69
+	.byte	$21, $f6, $01, $28
+	.byte	$21, $f7, $84, $29
+.endif
+.ifdef SS5B
+	.byte	$21, $ea, $04, $6a, $6b, $6c, $6d
+	.byte	$21, $f6, $01, $28
+	.byte	$21, $f7, $84, $29
+.endif
+.ifdef N163
+	.byte	$21, $ea, $03, $73, $74, $75
+	.byte	$21, $f6, $01, $28
+	.byte	$21, $f7, $84, $29
+.endif
+.ifdef FDS
+	.byte	$21, $ea, $03, $70, $71, $72
+	.byte	$21, $f6, $01, $28
+	.byte	$21, $f7, $84, $29
+.endif
+	.byte	0
+
+init_attributes:
+	.byte	$23, $c0, $88, $00
+	.byte	$23, $c8, $9a, $55
+	.byte	$23, $e2, $01, $95
+	.byte	$23, $e3, $84, $a5
+	.byte	$23, $e7, $83, $55
+	.byte	$23, $ea, $01, $99
+	.byte	$23, $eb, $84, $aa
+	.byte	$23, $ef, $89, $55
+	.byte	0
 
 .proc dsp_init
 		lda #$ff
@@ -1486,374 +1781,9 @@ vrc7_dsp_channel:
 		inx
 		bne inv
 		;BG描画
-		lda #$20
-		sta $2006
-		lda #$00
-		sta $2006
-		ldx #$80
-	black1:
-		sta $2007
-		dex
-		bne black1
-		lda #$0a
-		ldx #$20
-	border1:
-		sta $2007
-		dex
-		bne border1
-		lda #$02
-		ldy #$16
-	blue1:
-		ldx #$20
-	blue2:
-		sta $2007
-		dex
-		bne blue2
-		dey
-		bne blue1
-		lda #$03
-		ldx #$20
-	border2:
-		sta $2007
-		dex
-		bne border2
-		lda #$00
-		ldx #$40
-	black2:
-		sta $2007
-		dex
-		bne black2
-		;FCDSP
-		lda #$20
-		sta $2006
-		lda #$66
-		sta $2006
-		ldx #$04
-	fcdsp:
-		stx $2007
-		inx
-		cpx #$0a
-		bcc fcdsp
-		;:
-		lda #$20
-		sta $2006
-		lda #$73
-		sta $2006
-		lda #$30
-		sta $2007
-		sta $2007
-		lda #$3a
-		sta $2007
-		lda #$30
-		sta $2007
-		sta $2007
-		lda #$3a
-		sta $2007
-		lda #$30
-		sta $2007
-		sta $2007
-		;ch01
-		lda #$20
-		sta $2006
-		lda #$c6
-		sta $2006
-		ldx #$0b
-	:	stx $2007
-		inx
-		cpx #$0e
-		bcc :-
-		jsr pulse
-		lda #$20
-		sta $2006
-		lda #$d6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$20
-		sta $2006
-		lda #$e6
-		sta $2006
-		jsr key
-		;ch02
-		lda #$21
-		sta $2006
-		lda #$26
-		sta $2006
-		lda #$0b
-		sta $2007
-		lda #$0e
-		sta $2007
-		lda #$0f
-		sta $2007
-		jsr pulse
-		lda #$21
-		sta $2006
-		lda #$36
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$46
-		sta $2006
-		jsr key
-		;ch03
-		lda #$21
-		sta $2006
-		lda #$86
-		sta $2006
-		lda #$0b
-		sta $2007
-		lda #$10
-		sta $2007
-		lda #$11
-		sta $2007
-		lda #$02
-		sta $2007
-		ldx #$1a
-	@L2:
-		stx $2007
-		inx
-		cpx #$20
-		bcc @L2
-		lda #$21
-		sta $2006
-		lda #$96
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$a6
-		sta $2006
-		jsr key
-		;chEXP
-		lda #$21
-		sta $2006
-		lda #$e6
-		sta $2006
-		lda #$0b
-		sta $2007
-		lda #$60
-		sta $2007
-		lda #$61
-		sta $2007
-		lda #$62
-		sta $2007
-
-.ifdef VRC6
-		lda #$63
-		sta $2007
-		lda #$64
-		sta $2007
-		lda #$65
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$f6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-.endif
-
-.ifdef VRC7
-		lda #$76
-		sta $2007
-		lda #$77
-		sta $2007
-		lda #$78
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$f6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-.endif
-
-.ifdef MMC5
-		lda #$66
-		sta $2007
-		lda #$67
-		sta $2007
-		lda #$68
-		sta $2007
-		lda #$69
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$f6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-.endif
-
-.ifdef SS5B
-		lda #$6a
-		sta $2007
-		lda #$6b
-		sta $2007
-		lda #$6c
-		sta $2007
-		lda #$6d
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$f6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-.endif
-
-.ifdef FDS
-		lda #$70
-		sta $2007
-		lda #$71
-		sta $2007
-		lda #$72
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$f6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-.endif
-
-.ifdef N163
-		lda #$73
-		sta $2007
-		lda #$74
-		sta $2007
-		lda #$75
-		sta $2007
-		lda #$21
-		sta $2006
-		lda #$f6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-.endif
-
-		lda #$22
-		sta $2006
-		lda #$06
-		sta $2006
-		jsr key
-		;ch04
-		lda #$22
-		sta $2006
-		lda #$46
-		sta $2006
-		lda #$0b
-		sta $2007
-		lda #$12
-		sta $2007
-		lda #$13
-		sta $2007
-		lda #$22
-		sta $2006
-		lda #$56
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$29
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-		lda #$22
-		sta $2006
-		lda #$66
-		sta $2006
-		ldx #$20
-	@L3:
-		stx $2007
-		inx
-		cpx #$24
-		bcc @L3
-		lda #$02
-		sta $2007
-		lda #$5b
-		ldx #$10
-	@L4:
-		sta $2007
-		dex
-		bne @L4
-		;ch05
-		lda #$22
-		sta $2006
-		lda #$a6
-		sta $2006
-		lda #$0b
-		sta $2007
-		lda #$14
-		sta $2007
-		lda #$15
-		sta $2007
-		lda #$22
-		sta $2006
-		lda #$b6
-		sta $2006
-		lda #$28
-		sta $2007
-		lda #$22
-		sta $2006
-		lda #$c6
-		sta $2006
-		ldx #$24
-	@L5:
-		stx $2007
-		inx
-		cpx #$28
-		bcc @L5
-		lda #$02
-		sta $2007
-		lda #$5b
-		ldx #$10
-	@L6:
-		sta $2007
-		dex
-		bne @L6
-		;cpu
-		lda #$23
-		sta $2006
-		lda #$06
-		sta $2006
-		lda #$3d
-		sta $2007
-
-		;パレット設定
+		ldx #<init_background
+		lda #>init_background
+		jsr init_ppu_blocks
 		lda #$3f
 		sta $2006
 		lda #$00
@@ -1866,48 +1796,9 @@ vrc7_dsp_channel:
 		cpx #$20
 		bcc pal
 		;属性設定
-		lda #$23
-		sta $2006
-		lda #$c0
-		sta $2006
-		lda #$00
-		ldx #8
-	attr:
-		sta $2007
-		dex
-		bne attr
-		lda #$55
-		ldx #$18
-	:	sta $2007
-		dex
-		bne :-
-		lda #$55
-		sta $2007
-		sta $2007
-		lda #$95
-		sta $2007
-		lda #$a5
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-		lda #$55
-		sta $2007
-		sta $2007
-		sta $2007
-		lda #$99
-		sta $2007
-		lda #$aa
-		sta $2007
-		sta $2007
-		sta $2007
-		sta $2007
-		lda #$55
-		ldx #$09
-	:	sta $2007
-		dex
-		bne :-
-		;スプライト
+		ldx #<init_attributes
+		lda #>init_attributes
+		jsr init_ppu_blocks
 	sprite:
 		;非表示にするもの
 		lda #$ff
@@ -2189,6 +2080,9 @@ vrc7_dsp_channel:
 		
 		lda #$00
 		sta DropCtr
+		lda #$ff
+		sta DspDirty
+		sta DspDirty + 1
 		
 		;スプライト転送
 		lda #$07
@@ -2216,16 +2110,19 @@ vrc7_dsp_channel:
 		lsr
 		tax
 		lda HexDigits, x
-		sta Drop1
+		ldy #<(Drop1)
+		jsr update_display
 		lda DropCtr
 		and #%00001111
 		tax
 		lda HexDigits, x
-		sta Drop2
+		ldy #<(Drop2)
+		jsr update_display
 		lda #0
 		sta CpuFrameL
 		sta CpuFrameH
-		sta CpuBar
+		ldy #<(CpuBar)
+		jsr update_display
 		lda #$30
 		sta CpuL1
 		sta CpuL2
