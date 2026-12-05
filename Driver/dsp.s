@@ -2334,34 +2334,26 @@ init_attributes:
 		and #$0e
 		lsr
 		sta DspWork + 2
+		ldy DspWork
 		lda DspWork + 1
-		and #$01
-		sta DspWork + 1
-		lda #0
+		lsr			; F-number bit 8 selects the second table page.
+		bcc @low
+		lda Freq_VRC7_Note + $100, y
+		bmi @next_octave
+		bpl @note
+	@low:
+		lda Freq_VRC7_Note, y
+	@note:
 		sta DspWork + 3
-	@threshold:
-		lda DspWork + 1
-		cmp Freq_VRC7_Mid + 1, y
-		bcc @found
-		bne @next
-		lda DspWork
-		cmp Freq_VRC7_Mid, y
-		bcc @found
-	@next:
-		iny
-		iny
-		inc DspWork + 3
-		lda DspWork + 3
-		cmp #12
-		bcc @threshold
-		lda #0
-		sta DspWork + 3
+		jmp note_cache_result
+	@next_octave:
 		lda DspWork + 2
 		cmp #7
-		bcs @found
+		bcs @top_octave
 		inc DspWork + 2
-	@found:
-		jmp note_cache_result
+	@top_octave:
+		lda #0
+		beq @note
 .endproc
 .endif
 
@@ -2717,9 +2709,19 @@ Freq_Note_Saw_H:
 .endif
 
 .ifdef VRC7
-Freq_VRC7_Mid:
-	.word	177, 187, 199, 211, 223, 237
-	.word	251, 266, 282, 298, 316, 335
+; One byte per 9-bit F-number. $80 denotes C in the next octave;
+; other entries are semitones 0-11. Generate from the existing thresholds.
+.align $100
+Freq_VRC7_Note:
+.repeat $200, f_number
+.if f_number >= 335
+	.byte	$80
+.else
+	.byte	(f_number >= 177) + (f_number >= 187) + (f_number >= 199) + (f_number >= 211) + (f_number >= 223) + (f_number >= 237) + (f_number >= 251) + (f_number >= 266) + (f_number >= 282) + (f_number >= 298) + (f_number >= 316)
+.endif
+.endrepeat
+.assert <Freq_VRC7_Note = 0, error, "VRC7 note table must be page aligned"
+.assert * - Freq_VRC7_Note = $200, error, "VRC7 note table must contain 512 entries"
 .endif
 
 ;o0c~o0bまでのレジスタ値から音階を引ける
