@@ -410,6 +410,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta N163WaveOffset, x
 		sta N163FreqTbl_L, x
 		sta N163FreqTbl_H, x
+		lda Frags, x
+		ora #FRAG_FREQ_TABLE_CHANGED
+		sta Frags, x
 		lda #$e1		;下位bit 0は波形オフセットのdirtyフラグ
 		sta N163WaveLenReg, x
 .endif
@@ -622,6 +625,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta N163FreqTbl_L, x
 		lda N163FreqBase_H
 		sta N163FreqTbl_H, x
+		lda Frags, x
+		ora #FRAG_FREQ_TABLE_CHANGED
+		sta Frags, x
 		dex
 		bpl @freq_table_loop
 		jsr n163_load_wave
@@ -1599,6 +1605,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		adc N163FreqBase_H
 		sta N163FreqTbl_H, x
+		lda Frags, x
+		ora #FRAG_FREQ_TABLE_CHANGED
+		sta Frags, x
 .endif
 		lda #5
 		jmp addptr
