@@ -1154,12 +1154,7 @@ YPOS_CPU = $bf
 		jmp @write_position
 	@position:
 		tay
-		lda #0
-	@position_loop:
-		clc
-		adc #21
-		dey
-		bne @position_loop
+		lda note_octave_x, y
 	@lowest:
 		ldy DspWork + 1
 	@write_position:
@@ -1231,6 +1226,8 @@ note_y:
 	.byte	YPOS1 + 8, YPOS2 + 8, YPOS3 + 8
 	.byte	YPOS_EXP + 8, YPOS_EXP + 8, YPOS_EXP + 8, YPOS_EXP + 8
 	.byte	YPOS_EXP + 8, YPOS_EXP + 8, YPOS_EXP + 8, YPOS_EXP + 8, YPOS_EXP + 8
+note_octave_x:
+	.byte	0, 21, 42, 63, 84, 105, 126, 147
 note_octave_shift:
 	.byte	0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0
 note_palette:
