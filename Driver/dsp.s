@@ -2159,24 +2159,7 @@ init_attributes:
 .endproc
 
 
-; Carry set when this track still uses the same converter and period.
-.proc note_cache_check
-		lda Device, x
-		cmp DspNoteDevice, x
-		bne @miss
-		lda Freq_H, x
-		cmp DspNoteFreqH, x
-		bne @miss
-		lda Freq_L, x
-		cmp DspNoteFreqL, x
-		bne @miss
-		sec
-		rts
-	@miss:
-		clc
-		rts
-.endproc
-
+; A cache hit returns the two display values without entering the converter.
 .proc note_cache_load
 		lda DspNoteOctave, x
 		sta DspWork + 2
@@ -2185,17 +2168,8 @@ init_attributes:
 		rts
 .endproc
 
-.proc note_cache_store
-		lda Device, x
-		sta DspNoteDevice, x
-		lda Freq_L, x
-		sta DspNoteFreqL, x
-		lda Freq_H, x
-		sta DspNoteFreqH, x
-.ifdef N163
-		lda Freq_X, x
-		sta DspNoteFreqX, x
-.endif
+; Inputs have already been saved by the converter entry. Publish only its result.
+.proc note_cache_result
 		lda DspWork + 2
 		sta DspNoteOctave, x
 		lda DspWork + 3
@@ -2203,54 +2177,43 @@ init_attributes:
 		rts
 .endproc
 
-; Zero periods leave the existing work values untouched, as before.
-; VRC7 also has a defined conversion for a zero F-number.
-.macro cached_note name, converter, allow_zero
-.proc name
-		jsr note_cache_check
-		bcc @calculate
-		jmp note_cache_load
-	@calculate:
-		jsr converter
-.if !allow_zero
-		lda Freq_L, x
-		ora Freq_H, x
-		beq @done
-.endif
-		jmp note_cache_store
-.if !allow_zero
-	@done:
-		rts
-.endif
-.endproc
-.endmacro
-
-cached_note freq2note, calc_freq2note, 0
-.ifdef VRC6
-cached_note freq2note_saw, calc_freq2note_saw, 0
-.endif
-.ifdef VRC7
-cached_note freq2note_vrc7, calc_freq2note_vrc7, 1
-.endif
-.ifdef SS5B
-cached_note freq2note_ss5b, calc_freq2note_ss5b, 0
-.endif
-.ifdef FDS
-cached_note freq2note_fds, calc_freq2note_fds, 0
-.endif
-
-.proc calc_freq2note
-		lda Freq_L, x
-		bne start
-		lda Freq_H, x
-		bne start
-		rts
-	start:
-		ldy #0
-		lda Freq_L, x
-		sta DspWork
+; Read each period byte once for both comparison and conversion. Low-byte
+; changes are common with pitch envelopes. Keep scratch/result RAM shared.
+; On a miss, Y is zero and A/Z contain the original high period byte.
+.macro begin_note_cache allow_zero
+.local @calculate, @nonzero
 		lda Freq_H, x
 		sta DspWork + 1
+		lda Freq_L, x
+		sta DspWork
+		cmp DspNoteFreqL, x
+		bne @calculate
+		lda DspWork + 1
+		cmp DspNoteFreqH, x
+		bne @calculate
+		lda Device, x
+		cmp DspNoteDevice, x
+		bne @calculate
+		jmp note_cache_load
+	@calculate:
+.if !allow_zero
+		lda DspWork
+		ora DspWork + 1
+		bne @nonzero
+		rts
+	@nonzero:
+.endif
+		ldy #0
+		lda Device, x
+		sta DspNoteDevice, x
+		lda DspWork
+		sta DspNoteFreqL, x
+		lda DspWork + 1
+		sta DspNoteFreqH, x
+.endmacro
+
+.proc freq2note
+		begin_note_cache 0
 		bne @L
 		lda DspWork
 		cmp #$0d
@@ -2270,7 +2233,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note_H, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 	@o8:
 		lda #8
 		sta DspWork + 2
@@ -2280,7 +2243,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note_H, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 	@L:
 		lda DspWork + 1
 		bne @E
@@ -2304,22 +2267,12 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 .endproc
 
 .ifdef VRC6
-.proc calc_freq2note_saw
-		lda Freq_L, x
-		bne start
-		lda Freq_H, x
-		bne start
-		rts
-	start:
-		ldy #0
-		lda Freq_L, x
-		sta DspWork
-		lda Freq_H, x
-		sta DspWork + 1
+.proc freq2note_saw
+		begin_note_cache 0
 		bne @L
 		lda DspWork
 		cmp #$10
@@ -2337,7 +2290,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note_Saw_H, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 	@o8:
 		lda #8
 		sta DspWork + 2
@@ -2347,7 +2300,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note_Saw_H, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 	@L:
 		lda DspWork + 1
 		bne @E
@@ -2371,24 +2324,21 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note_Saw, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 .endproc
 .endif
 
 .ifdef VRC7
-.proc calc_freq2note_vrc7
-		lda Freq_H, x
+.proc freq2note_vrc7
+		begin_note_cache 1
 		and #$0e
 		lsr
 		sta DspWork + 2
-		lda Freq_L, x
-		sta DspWork
-		lda Freq_H, x
+		lda DspWork + 1
 		and #$01
 		sta DspWork + 1
 		lda #0
 		sta DspWork + 3
-		ldy #0
 	@threshold:
 		lda DspWork + 1
 		cmp Freq_VRC7_Mid + 1, y
@@ -2411,23 +2361,13 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		bcs @found
 		inc DspWork + 2
 	@found:
-		rts
+		jmp note_cache_result
 .endproc
 .endif
 
 .ifdef SS5B
-.proc calc_freq2note_ss5b
-		lda Freq_L, x
-		bne start
-		lda Freq_H, x
-		bne start
-		rts
-	start:
-		ldy #0
-		lda Freq_L, x
-		sta DspWork
-		lda Freq_H, x
-		sta DspWork + 1
+.proc freq2note_ss5b
+		begin_note_cache 0
 		bne @L
 		lda DspWork
 		cmp #$1c
@@ -2445,7 +2385,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 	@L:
 		lda DspWork + 1
 		bne @E
@@ -2469,23 +2409,13 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 .endproc
 .endif
 
 .ifdef FDS
-.proc calc_freq2note_fds
-		lda Freq_L, x
-		bne start
-		lda Freq_H, x
-		bne start
-		rts
-	start:
-		ldy #0
-		lda Freq_L, x
-		sta DspWork
-		lda Freq_H, x
-		sta DspWork + 1
+.proc freq2note_fds
+		begin_note_cache 0
 		bne @L
 		lda DspWork
 		cmp #$26					;オクターブ0未満は非表示
@@ -2494,7 +2424,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		sta DspWork + 2
 		lda #0
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 	@L:
 		lda DspWork + 1
 		bne @E
@@ -2514,7 +2444,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		tay
 		lda Freq_Note_Fds, y
 		sta DspWork + 3
-		rts
+		jmp note_cache_result
 .endproc
 .endif
 
@@ -2574,12 +2504,17 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 		lda Frags, x
 		and #FRAG_FREQ_TABLE_CHANGED_CLR
 		sta Frags, x
+		lda Device, x
+		sta DspNoteDevice, x
 		lda Freq_L, x
 		sta DspWork
+		sta DspNoteFreqL, x
 		lda Freq_H, x
 		sta DspWork + 1
+		sta DspNoteFreqH, x
 		lda Freq_X, x
 		sta DspWork + 2
+		sta DspNoteFreqX, x
 
 		lda TrackBank, x		;補正済み周波数表を含むトラックバンクを選択
 		sta $e800
@@ -2695,7 +2630,7 @@ cached_note freq2note_fds, calc_freq2note_fds, 0
 	@done:
 		lda DspWork + 4
 		sta DspWork + 2
-		jmp note_cache_store
+		jmp note_cache_result
 
 	@load_next_c:
 		ldy #0			;表先頭のCを2倍して次オクターブのCを作る
