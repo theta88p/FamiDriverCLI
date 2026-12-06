@@ -29,6 +29,9 @@
 
 TEMPO_DENOMINATOR = 14400
 
+NOTE_DIV_SIZE = 108	;ノート→オクターブ・音階表の大きさ（o0c～o8b）
+NOTE_OCT_MAX = 14	;これより上のオクターブはどの音源でも周波数が変わらない
+
 ;-----------------------------------------------------------------------
 ; Zeropage works
 ;-----------------------------------------------------------------------
@@ -1688,28 +1691,43 @@ sw_sweep_delay_table:
 .endproc
 
 
+;calcfreqで表の範囲外のノートナンバー（a >= NOTE_DIV_SIZE、キャリーはセット済み）
+;calcfreq内の分岐が届くよう手前に置く
+.proc calcfreq_big
+		ldy #NOTE_DIV_SIZE / 12 - 1
+		sbc #NOTE_DIV_SIZE - 12
+	@loop:
+		iny
+		sbc #12
+		cmp #12
+		bcs @loop
+		cpy #NOTE_OCT_MAX + 1	;これ以上のオクターブはどの音源でも結果が変わらないので頭打ち
+		bcc :+
+		ldy #NOTE_OCT_MAX
+	:	sty Work + 8
+		asl
+		tay
+		jmp calcfreq_load
+.endproc
+
+
 ;ノートナンバーから周波数を計算する
 ;a=ノートナンバー
+;Work + 2～Work + 4に周波数を入れて帰る。Work + 5～Work + 7は保持する
 .proc calcfreq
-		ldy #0
-		cmp #12
-		bcc load
-		cmp #60
-		bcc oct
-		ldy #5
-		sec
-		sbc #60
-		jmp comp
-	oct:
-		sec
-		sbc #12
-		iny
-	comp:
-		cmp #12
-		bcs oct
+		cmp #NOTE_DIV_SIZE
+		bcs calcfreq_big
+		tay
+		lda NoteDiv_Tbl, y	;下位4bit=オクターブ、上位4bit=音階
+		and #$0f
+		sta Work + 8
+		lda NoteDiv_Tbl, y
+		lsr
+		lsr
+		lsr
+		and #$1e			;音階×2（周波数テーブルの添字）
+		tay
 	load:
-		sty Work + 8	;周波数テーブルから周波数を取得
-		sta Work + 9
 		lda #0
 		sta Work + 4	;16bit音源の周波数上位バイトをクリア
 		lda Device, x
@@ -1728,86 +1746,75 @@ sw_sweep_delay_table:
 .ifdef N163
 		cmp #DEV_N163_CH1
 		bcs n163
-	:
 .endif
 .ifdef SS5B
 		cmp #DEV_SS5B_SQR1
 		bcs ss5b
 .endif
-		lda Work + 9
-		asl
-		tay
 		lda Freq_Tbl, y
 		sta Work + 2
 		lda Freq_Tbl + 1, y
+	calc:				;a=上位バイト、Work + 2=下位バイトをWork + 8ビット右シフトする
+		ldy Work + 8
+		cpy #8
+		bcc @shift
+		sta Work + 2	;8ビット以上は上位バイトを下位へ移してから残りをシフトする
+		tya
+		sbc #8
+		tay
+		lda #0
+	@shift:
+		dey
+		bmi @end
+	@loop:
+		lsr
+		ror Work + 2
+		dey
+		bpl @loop
+	@end:
 		sta Work + 3
-		jmp calc
+		rts
+
 	saw:
 .ifdef	VRC6
-		lda Work + 9
-		asl
-		tay
 		lda Freq_Saw, y
 		sta Work + 2
 		lda Freq_Saw + 1, y
-		sta Work + 3
-		jmp calc
-.endif
-	ss5b:
-.ifdef SS5B
-		inc Work + 8	;5Bは-1オクターブから
-		lda Work + 9
-		asl
-		tay
-		lda Freq_5B, y
-		sta Work + 2
-		lda Freq_5B + 1, y
-		sta Work + 3
 		jmp calc
 .endif
 	vrc7:
 .ifdef VRC7
-		lda Work + 9
-		asl
-		tay
 		lda Freq_VRC7, y
 		sta Work + 2
-		lda Freq_VRC7 + 1, y
-		and #$01
-		sta Work + 3
 		lda Work + 8
 		cmp #8
 		bcc :+
 		lda #7
 	:	asl
-		ora Work + 3
+		ora Freq_VRC7 + 1, y
 		sta Work + 3
-		lda #0
-		sta Work + 4		;VRC7は16bit値。スイープ用の上位バイトを必ずクリア
 		rts
 .endif
 	fds:
 .ifdef FDS
-		lda Work + 9
-		asl
-		tay
+		lda #6			;FDSは周波数と比例なので6オクターブから右シフトする
+		sec
+		sbc Work + 8
+		bcs :+
+		lda #0			;6オクターブ以上は表の値のまま
+	:	sta Work + 8
 		lda Freq_FDS, y
 		sta Work + 2
 		lda Freq_FDS + 1, y
-		sta Work + 3
-		lda Work + 8	;オクターブから周波数を計算する(FDSは周波数と比例なので6オクターブから)
-		cmp #6
-		bcc @N
-		lda #6
-		sta Work + 8
-		rts
-	@N:
-		lda #6
-		sec
-		sbc Work + 8
-		tay
-		bne calc_loop
-	:	rts
+		jmp calc
+.endif
+	ss5b:
+.ifdef SS5B
+		inc Work + 8	;5Bは-1オクターブから
+		lda Freq_5B, y
+		sta Work + 2
+		lda Freq_5B + 1, y
+		jmp calc
 .endif
 	n163:
 .ifdef N163
@@ -1815,10 +1822,10 @@ sw_sweep_delay_table:
 		sta Work
 		lda N163FreqTbl_H, x
 		sta Work + 1
-		lda Work + 9
-		asl
-		clc
-		adc Work + 9
+		sty Work + 9
+		tya
+		lsr				;偶数なのでキャリーは0
+		adc Work + 9	;音階×3
 		tay
 		lda (Work), y
 		sta Work + 2
@@ -1829,37 +1836,33 @@ sw_sweep_delay_table:
 		lda (Work), y
 		sta Work + 4
 
-		lda Work + 8	;波形長・発音数補正済み表を対象オクターブまで右シフトする
-		cmp #8
-		bcc @oct_ok
-		lda #8
-		sta Work + 8
-	@oct_ok:
-		lda #8
-		sec
-		sbc Work + 8
-		beq @frequency_done
+		ldy Work + 8	;波形長・発音数補正済み表を(8 - オクターブ)ビット右シフトする
+		beq @byte_shift
+		cpy #8
+		bcs @frequency_done	;8オクターブ以上は表の値のまま
+		tya
+		eor #7			;シフト回数 - 1
 		tay
+		lda Work + 4
 	@scale_loop:
-		lsr Work + 4
+		lsr
 		ror Work + 3
 		ror Work + 2
 		dey
-		bne @scale_loop
+		bpl @scale_loop
+		sta Work + 4
 	@frequency_done:
 		rts
+	@byte_shift:		;0オクターブは8ビット右シフトなのでバイト単位で移す
+		lda Work + 3
+		sta Work + 2
+		lda Work + 4
+		sta Work + 3
+		sty Work + 4
+		rts
 .endif
-	calc:
-		ldy Work + 8	;オクターブから周波数を計算する
-		bne calc_loop
-		rts
-	calc_loop:
-		lsr Work + 3
-		ror Work + 2
-		dey
-		bne calc_loop
-		rts
 .endproc
+calcfreq_load = calcfreq::load
 
 
 ; ------------------------------------------------------------------------
@@ -3667,6 +3670,11 @@ addptr2:	lda #2
  	;.byte	$01, $12, $34, $56, $78, $9a, $bc, $de
  	;.byte	$01, $23, $45, $67, $89, $ab, $cd, $ef
 
+
+NoteDiv_Tbl:		;ノートナンバー→上位4bit=音階、下位4bit=オクターブ
+	.repeat NOTE_DIV_SIZE, I
+	.byte	(I .mod 12) << 4 | (I / 12)
+	.endrepeat
 
 Freq_Tbl:
 	.word	$1ab7
