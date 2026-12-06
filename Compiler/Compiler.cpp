@@ -51,7 +51,10 @@ int wmain(int argc, wchar_t* argv[])
         exit(1);
     }
 
-    if (argv[1] == L"")
+    // 入力ファイルのフォルダへ移動する前の、起動時のフォルダを-oの相対パスの基準にする
+    const std::filesystem::path launchDir = std::filesystem::current_path();
+
+    if (argv[1][0] == L'\0')
     {
         std::wcerr << "Enter filename." << std::endl;
         exit(1);
@@ -91,7 +94,7 @@ int wmain(int argc, wchar_t* argv[])
                     std::wcerr << "Missing output filename." << std::endl;
                     exit(1);
                 }
-                output = argv[++i];
+                output = (launchDir / argv[++i]).lexically_normal().wstring();
                 break;
             case 'r':
             case 'R'://Raw
