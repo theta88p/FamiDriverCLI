@@ -151,6 +151,7 @@ void MMLReader::readMML()
     ss.str("");
     ss.clear();
     ss << ss2.rdbuf();
+    sourceText = ss.str();  // 先読み用。ssの内容はこれ以降変わらないので一度だけコピーする
 
     while (!ss.eof())      //最初に曲数だけ取得しておく。ヘッダサイズが決まらないとエンベロープアドレスが取得できないため。
     {
@@ -352,7 +353,7 @@ void MMLReader::readMML()
 
     auto applyTimebaseAt = [&](int endpos)
     {
-        std::string src = ss.str();
+        const std::string& src = sourceText;
         if (endpos < 0 || endpos > static_cast<int>(src.size()))
         {
             endpos = static_cast<int>(src.size());
@@ -591,7 +592,7 @@ void MMLReader::readN163ChannelCounts()
                     skipUntil("*/");
                     continue;
                 }
-                ss.seekg((int)ss.tellg() - 1);
+                ss.unget();
             }
             if (c == '{')
             {
@@ -1017,7 +1018,7 @@ void MMLReader::readDifinitions()
                                             case '8':
                                             case '9':
                                                 cmd = TONE;
-                                                ss.seekg((int)ss.tellg() - 1);
+                                                ss.unget();
                                                 getMultiDigit(n);
                                                 args.push_back(n);
                                                 skipSpaceUntilNextLine();
@@ -1375,7 +1376,7 @@ void MMLReader::readSubRoutine(int& subsize)
 
     auto applyTimebaseAt = [&](int endpos)
     {
-        std::string src = ss.str();
+        const std::string& src = sourceText;
         if (endpos < 0 || endpos > static_cast<int>(src.size()))
         {
             endpos = static_cast<int>(src.size());
@@ -2241,7 +2242,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             return false;
         }
 
-        std::string source = ss.str();
+        const std::string& source = sourceText;
         size_t pos = static_cast<size_t>(streampos);
         skipMmlTrivia(source, pos);
         return pos < source.size() && source[pos] == '&';
@@ -2255,7 +2256,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             return false;
         }
 
-        std::string source = ss.str();
+        const std::string& source = sourceText;
         size_t pos = static_cast<size_t>(streampos);
         if (isSweepStopAt(source, pos))
         {
@@ -2475,7 +2476,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 }
                 else
                 {
-                    ss.seekg((int)ss.tellg() - 1);    //読み込み位置を戻す
+                    ss.unget();    //読み込み位置を戻す
                     break;
                 }
                 skipSpace();
@@ -2671,7 +2672,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 if (map.commands.count(REST_DEFLEN))   //休符コマンドが入っていた場合
                 {
                     skipSpace();
-                    calcLength(REST_DEFLEN, data, lengthtbl, grace, 0, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
+                    calcLength(REST_DEFLEN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
                 }
                 else
                 {
@@ -2690,7 +2691,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     }
 
                     skipSpace();
-                    calcLength(newNN, data, lengthtbl, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
+                    calcLength(newNN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
                 }
             }
             else
@@ -2723,7 +2724,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         prevnotes.pop();
                     }
 
-                    calcLength(nn, data, lengthtbl, grace, pdlen, lengthError, lengthErrorScale, deflenIsFrames);
+                    calcLength(nn, data, grace, pdlen, lengthError, lengthErrorScale, deflenIsFrames);
 
                     if (pdvol < 0)
                     {
@@ -2769,7 +2770,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 }
                 else
                 {
-                    calcLength(nn, data, lengthtbl, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
+                    calcLength(nn, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
                 }
                 prevnotes.push(nn);
             }
@@ -2790,7 +2791,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     prevnotes.pop();
                 }
 
-                calcLength(REST_DEFLEN, data, lengthtbl, grace, pdlen, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
+                calcLength(REST_DEFLEN, data, grace, pdlen, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
 
                 if (pdvol > 0)
                 {
@@ -2832,7 +2833,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             }
             else
             {
-                calcLength(REST_DEFLEN, data, lengthtbl, grace, 0, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
+                calcLength(REST_DEFLEN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
             }
             prevnotes.push(REST_DEFLEN);
             break;
@@ -3001,7 +3002,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         }
                         else
                         {
-                            ss.seekg((int)ss.tellg() - 1);
+                            ss.unget();
                             break;
                         }
                         skipSpace();
@@ -3321,7 +3322,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 }
                 else
                 {
-                    ss.seekg((int)ss.tellg() - 1);    //読み込み位置を戻す
+                    ss.unget();    //読み込み位置を戻す
                 }
             }
             break;
@@ -3404,7 +3405,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             }
             else if (isDigit(c))
             {
-                ss.seekg((int)ss.tellg() - 1);    //読み込み位置を戻す
+                ss.unget();    //読み込み位置を戻す
 
                 if (getMultiDigit(n))    //絶対指定
                 {
@@ -3620,7 +3621,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 }
                 else if (isDigit(c) || c == '-')
                 {
-                    ss.seekg((int)ss.tellg() - 1);
+                    ss.unget();
 
                     if (getMultiDigit(start))
                     {
@@ -4004,7 +4005,7 @@ bool MMLReader::skipSpace()
         }
         else if (c != ' ' && c != '　' && c != '\t' && c != '\r')
         {
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             return true;
         }
     }
@@ -4028,7 +4029,7 @@ bool MMLReader::skipComment()
                     std::cerr << "No end of comment." << std::endl;
                     exit(1);
                 }
-                ss.seekg((int)ss.tellg() - 1);
+                ss.unget();
                 return true;
             }
             else if (c == '*')
@@ -4043,7 +4044,7 @@ bool MMLReader::skipComment()
         }
         else
         {
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             return true;
         }
 
@@ -4064,12 +4065,12 @@ bool MMLReader::skipSpaceUntilNextLine()
     {
         if (c == '\n')
         {
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             return true;
         }
         else if (c != ' ' && c != '　' && c != '\t' && c != '\r')
         {
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             return true;
         }
     }
@@ -4101,7 +4102,7 @@ bool MMLReader::findStr(std::string str, std::string exclude)
         else if (posex > 0)
         {
             //相違があった文字がまた1文字目と一致する可能性があるので戻す
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             posex = 0;
         }
         else
@@ -4120,7 +4121,7 @@ bool MMLReader::findStr(std::string str, std::string exclude)
         else if (pos > 0)
         {
             //相違があった文字がまた1文字目と一致する可能性があるので戻す
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             pos = 0;
         }
         else
@@ -4155,7 +4156,7 @@ bool MMLReader::findStr(std::string str)
         else if (pos > 0)
         {
             //相違があった文字がまた1文字目と一致する可能性があるので戻す
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             pos = 0;
         }
         else
@@ -4178,7 +4179,7 @@ bool MMLReader::isNextChar(char input)
     }
     else
     {
-        ss.seekg((int)ss.tellg() - 1);
+        ss.unget();
         return false;
     }
 }
@@ -4200,7 +4201,7 @@ bool MMLReader::isNextStr(std::string str)
         }
         else
         {
-            ss.seekg((int)ss.tellg() - pos - 1);    //読み込み位置を戻す
+            ss.seekg(-static_cast<std::streamoff>(pos + 1), std::ios::cur);    //読み込み位置を戻す
             return false;
         }
     }
@@ -4254,7 +4255,7 @@ bool MMLReader::getMultiDigit(int& res)
         }
         else
         {
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
         }
     }
 
@@ -4269,7 +4270,7 @@ bool MMLReader::getMultiDigit(int& res)
         }
         else
         {
-            ss.seekg((int)ss.tellg() - 1);    //読み込み位置を戻す
+            ss.unget();    //読み込み位置を戻す
             break;
         }
     }
@@ -4328,7 +4329,7 @@ bool MMLReader::getByte(int& res)
         }
         else
         {
-            ss.seekg((int)ss.tellg() - 1);
+            ss.unget();
             break;
         }
     }
@@ -4345,7 +4346,7 @@ bool MMLReader::getByte(int& res)
 }
 
 
-void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, std::vector<unsigned char> lengthtbl, int& prevGrace, int shorten,
+void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prevGrace, int shorten,
     long long& lengthError, long long& lengthErrorScale, bool deflenIsFrames, bool preserveDefaultRest)
 {
     char c;
@@ -4383,7 +4384,7 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, std::vect
 
     auto nextRestHasExplicitLength = [&]()
     {
-        std::string src = ss.str();
+        const std::string& src = sourceText;
         size_t pos = static_cast<size_t>(ss.tellg());
 
         while (pos < src.size())
@@ -4450,7 +4451,7 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, std::vect
                         frames += calcNthLength(std::atoi(digit.c_str()));
                     }
                 }
-                ss.seekg((int)ss.tellg() - 1);
+                ss.unget();
                 break;
             }
 
@@ -4537,7 +4538,7 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, std::vect
             {
                 frames += calcNthLength(deflen);
             }
-            ss.seekg((int)ss.tellg() - 1);    //読み込み位置を戻す
+            ss.unget();    //読み込み位置を戻す
             break;
         }
 
@@ -4761,7 +4762,7 @@ bool MMLReader::getNoteNumber(int& nn)
         }
         else
         {
-            ss.seekg((int)ss.tellg() - 1);    //読み込み位置を戻す
+            ss.unget();    //読み込み位置を戻す
             break;
         }
         skipSpace();
