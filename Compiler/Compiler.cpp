@@ -21,25 +21,24 @@ int wmain(int argc, wchar_t* argv[])
     bool nes = false;
 
     WCHAR             fileName[MAX_PATH + 1];
-    DWORD             size;
-    BYTE* pVersion;
-    VS_FIXEDFILEINFO* pFileInfo;
-    UINT              queryLen;
+    VS_FIXEDFILEINFO* pFileInfo = nullptr;
+    UINT              queryLen = 0;
     std::wstring      fileVersion;
 
     ::GetModuleFileName(NULL, fileName, MAX_PATH);
 
-    size = ::GetFileVersionInfoSize(fileName, NULL);
-    pVersion = new BYTE[size];
-    if (::GetFileVersionInfo(fileName, NULL, size, pVersion)) {
-        ::VerQueryValue(pVersion, L"\\", (void**)&pFileInfo, &queryLen);
-
+    DWORD size = ::GetFileVersionInfoSize(fileName, NULL);
+    std::vector<BYTE> version(size);
+    if (size != 0 &&
+        ::GetFileVersionInfo(fileName, NULL, size, version.data()) &&
+        ::VerQueryValue(version.data(), L"\\", (void**)&pFileInfo, &queryLen) &&
+        pFileInfo != nullptr && queryLen >= sizeof(VS_FIXEDFILEINFO))
+    {
         fileVersion = std::format(L"{0}.{1}.{2}",
             HIWORD(pFileInfo->dwFileVersionMS),
             LOWORD(pFileInfo->dwFileVersionMS),
             HIWORD(pFileInfo->dwFileVersionLS));
     }
-    delete[] pVersion;
 
     std::wcout.imbue(std::locale("Japanese"));
     std::wcout << "FamiDriverCLI MML Compiler v" << fileVersion << " (c)theta 2024 - 2026" << std::endl;

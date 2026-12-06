@@ -7,7 +7,7 @@ struct TrackData
 	int track = 0;
 	std::vector<unsigned char>data;
 
-	bool operator<(const TrackData& right)
+	bool operator<(const TrackData& right) const
 	{
 		if (device < right.device)
 			return true;
@@ -18,7 +18,7 @@ struct TrackData
 		return track < right.track;
 	}
 
-	bool operator>(const TrackData& right)
+	bool operator>(const TrackData& right) const
 	{
 		if (device < right.device)
 			return false;

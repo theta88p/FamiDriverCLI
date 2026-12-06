@@ -135,7 +135,7 @@ namespace
             {
                 writeSequenceWord(bank, i * 2, layout.commonEnd);
             }
-            std::copy(seqdata.begin() + oldStart, seqdata.begin() + oldEnd, std::back_inserter(bank));
+            bank.insert(bank.end(), seqdata.begin() + oldStart, seqdata.begin() + oldEnd);
 
             int oldHeader = oldStart;
             int newHeader = layout.commonEnd;
@@ -297,8 +297,8 @@ void FileWriter::createFds()
     }
 
     std::vector<unsigned char> prgdata;
-    std::copy(drvdata.begin(), drvdata.end(), std::back_inserter(prgdata));
-    std::copy(seqdata.begin(), seqdata.end(), std::back_inserter(prgdata));
+    prgdata.insert(prgdata.end(), drvdata.begin(), drvdata.end());
+    prgdata.insert(prgdata.end(), seqdata.begin(), seqdata.end());
 
     if (prgaddr + prgdata.size() > dpcmaddr + dpcmoffset)
     {
@@ -312,7 +312,7 @@ void FileWriter::createFds()
         prgdata.push_back(0);
     }
 
-    std::copy(dpcmdata.begin(), dpcmdata.end(), std::back_inserter(prgdata));
+    prgdata.insert(prgdata.end(), dpcmdata.begin(), dpcmdata.end());
 
     if (prgaddr + prgdata.size() > vecaddr)
     {
@@ -326,7 +326,7 @@ void FileWriter::createFds()
         prgdata.push_back(0);
     }
 
-    std::copy(vecdata.begin(), vecdata.end(), std::back_inserter(prgdata));
+    prgdata.insert(prgdata.end(), vecdata.begin(), vecdata.end());
 
     struct FdsFile
     {
@@ -437,7 +437,7 @@ void FileWriter::createFds()
         pushByte(file.type);
 
         pushByte(0x04);
-        std::copy(file.data.begin(), file.data.end(), std::back_inserter(side));
+        side.insert(side.end(), file.data.begin(), file.data.end());
     }
 
     if (side.size() > fdssidesize)
@@ -715,8 +715,8 @@ void FileWriter::createNes()
                     bank.push_back(trackbank[(headerpos - oldstart) / 4]);
                     headerpos += 4;
                 }
-                std::copy(seqdata.begin() + headerpos, seqdata.begin() + oldTrackDataStart, std::back_inserter(bank));
-                std::copy(seqdata.begin() + trackaddr[track], seqdata.begin() + trackend, std::back_inserter(bank));
+                bank.insert(bank.end(), seqdata.begin() + headerpos, seqdata.begin() + oldTrackDataStart);
+                bank.insert(bank.end(), seqdata.begin() + trackaddr[track], seqdata.begin() + trackend);
                 if (bank.size() > musicbanksize)
                 {
                     std::cerr << "Sequence data size has reached maximum for a track." << std::endl;
@@ -1451,8 +1451,8 @@ void FileWriter::createNsf()
                 bank.push_back(trackbank[(headerpos - oldstart) / 4]);
                 headerpos += 4;
             }
-            std::copy(seqdata.begin() + headerpos, seqdata.begin() + oldTrackDataStart, std::back_inserter(bank));
-            std::copy(seqdata.begin() + trackaddr[track], seqdata.begin() + trackend, std::back_inserter(bank));
+            bank.insert(bank.end(), seqdata.begin() + headerpos, seqdata.begin() + oldTrackDataStart);
+            bank.insert(bank.end(), seqdata.begin() + trackaddr[track], seqdata.begin() + trackend);
 
             if (bank.size() > musicbanksize)
             {

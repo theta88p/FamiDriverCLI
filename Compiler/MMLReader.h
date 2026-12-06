@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <algorithm>
 #include <map>
 #include <queue>
@@ -103,6 +104,7 @@ class MMLReader
 private:
 	std::stringstream ss;
 	std::string sourceText;		// マクロ展開後のssの内容（先読み用のコピー）
+	std::map<int, std::pair<int, int>> musicStarts;	// 曲番号→('music番号'直後の読み込み位置, 行番号)
 	std::wstring inputPath;
 	std::map<int, EnvData> envdata;
 	std::map<int, EnvData> vrc7FreqEnvdata;
@@ -134,16 +136,16 @@ private:
 	static constexpr size_t FDS_MOD_SIZE = 32;
 	static constexpr int FDS_MOD_MAX_COUNT = 255;		// $ffはモジュレータ無効を表す
 
-	bool skipUntil(std::string input);
+	bool skipUntil(std::string_view input);
 	bool isDigit(char c);
 	bool isHex(char c);
 	bool skipSpace();
 	bool skipComment();
 	bool skipSpaceUntilNextLine();
-	bool findStr(std::string str);
-	bool findStr(std::string str, std::string exclude);
+	bool findStr(std::string_view str);
+	bool findStr(std::string_view str, std::string_view exclude);
 	bool isNextChar(char c);
-	bool isNextStr(std::string str);
+	bool isNextStr(std::string_view str);
 	bool getc(char& c);
 	void syntaxErr();
 	bool getMultiDigit(int& d);
@@ -154,6 +156,7 @@ private:
 	void pushEnvAssign(std::vector<unsigned char>& data, std::map<int, EnvData>& envdatalist, int envtype, int envnum, int delay, bool ismap, int offset);
 	void getAndPushEnvAssign(std::vector<unsigned char>& data, std::map<int, EnvData>& envdatalist, int envtype, int offset);
 	void makeLengthTbl(std::vector<unsigned char> &tbl);
+	void applyTimebaseAt(int endpos);
 	void readMacro(std::map<std::string, std::string, cmpByStringLength>& macrolist);
 	void replaceMacro(std::map<std::string, std::string, cmpByStringLength>& macrolist, std::stringstream& ss);
 	void readDifinitions();

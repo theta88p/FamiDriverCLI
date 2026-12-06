@@ -162,6 +162,8 @@ void MMLReader::readMML()
             {
                 musiclist.push_back(n);
                 music++;
+                // 同じ番号が複数あるときは最初の定義を使う
+                musicStarts.try_emplace(n, static_cast<int>(ss.tellg()), linenum);
             }
         }
     }
@@ -200,14 +202,14 @@ void MMLReader::readMML()
     if (expdevice & Expdev::FDS)
     {
         readWaveData(fds_wavdata);
-		std::copy(fds_wavdata.begin(), fds_wavdata.end(), std::back_inserter(body));
+		body.insert(body.end(), fds_wavdata.begin(), fds_wavdata.end());
         fds_wavaddr = totalpos;
 		totalpos += fds_wavdata.size();
         linenum = 1;
         ss.clear();
         ss.seekg(0);    //読み込み位置を戻す
         readModData(fds_moddata);
-		std::copy(fds_moddata.begin(), fds_moddata.end(), std::back_inserter(body));
+		body.insert(body.end(), fds_moddata.begin(), fds_moddata.end());
 		fds_modaddr = totalpos;
 		totalpos += fds_moddata.size();
     }
@@ -216,7 +218,7 @@ void MMLReader::readMML()
     {
         readWaveData(n163_wavdata);
         n163_wavaddr = totalpos;
-        std::copy(n163_wavdata.begin(), n163_wavdata.end(), std::back_inserter(body));
+        body.insert(body.end(), n163_wavdata.begin(), n163_wavdata.end());
         totalpos += n163_wavdata.size();
 
         // 波形長と発音数を補正済みの周波数表をシーケンス共通領域に置く。
@@ -318,11 +320,11 @@ void MMLReader::readMML()
 
     for (const auto& [k, v] : envdata)
     {
-        std::copy(v.data.begin(), v.data.end(), std::back_inserter(body));
+        body.insert(body.end(), v.data.begin(), v.data.end());
     }
     for (const auto& [k, v] : vrc7FreqEnvdata)
     {
-        std::copy(v.data.begin(), v.data.end(), std::back_inserter(body));
+        body.insert(body.end(), v.data.begin(), v.data.end());
     }
 
     linenum = 1;
@@ -344,199 +346,187 @@ void MMLReader::readMML()
     });
     for (const auto& v : sortedSubdata)
     {
-        std::copy(v.data.begin(), v.data.end(), std::back_inserter(body));
+        body.insert(body.end(), v.data.begin(), v.data.end());
     }
 
     linenum = 1;
     ss.clear();
     ss.seekg(0);    //読み込み位置を戻す
 
-    auto applyTimebaseAt = [&](int endpos)
+    for (int i = 0; i < music; i++)
     {
-        const std::string& src = sourceText;
-        if (endpos < 0 || endpos > static_cast<int>(src.size()))
+        // 1パス目で記録した位置へ直接移動する（曲ごとに先頭から探し直さない）
+        const auto [musicPos, musicLine] = musicStarts.at(musiclist[i]);
+        linenum = musicLine;
+        ss.clear();
+        ss.seekg(musicPos);
+
+        std::vector<unsigned char> trhead;
+        std::vector<unsigned char> musdata;
+        applyTimebaseAt(musicPos);
+        if (!findStr("{"))
         {
-            endpos = static_cast<int>(src.size());
+            std::cerr << "Music" << musiclist[i] << " has no '{'." << std::endl;
+            exit(1);
         }
 
-        int activeTimebase = 96;
-        size_t lineStart = 0;
-        while (lineStart < static_cast<size_t>(endpos))
+        int seek = (int)ss.tellg();
+        int curline = linenum;
+        int track = 0;
+
+        while (!ss.eof())                  //トラック数を取得
         {
-            size_t lineEnd = src.find('\n', lineStart);
-            if (lineEnd == std::string::npos)
+            if (findStr("track", "}"))
             {
-                lineEnd = src.size();
+                track++;
             }
-
-            size_t endLimit = static_cast<size_t>(endpos);
-            size_t scanEnd = lineEnd < endLimit ? lineEnd : endLimit;
-            std::string line = src.substr(lineStart, scanEnd - lineStart);
-            size_t comment = line.find("//");
-            if (comment != std::string::npos)
+            else
             {
-                line.resize(comment);
+                break;
             }
+        }
 
-            size_t pos = 0;
-            while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t' || line[pos] == '\r'))
+        if (track == 0)
+        {
+            std::cerr << "No track." << std::endl;
+            exit(1);
+        }
+
+        linenum = curline;
+        ss.clear();
+        ss.seekg(seek);    //読み込み位置を戻す
+
+        //トラック数 x 4byte（トラックのアドレスとトラック番号と音源番号） + トラックヘッダの終端コード + デフォ音長データ
+        int trheadsize = track * 4 + 1 + 1;
+        if (expdevice & Expdev::FDS)
+        {
+            trheadsize += 4; //FDSの波形アドレス分
+        }
+        if (expdevice & Expdev::N163)
+        {
+            trheadsize += 6; //N163の発音数、波形データサイズ、波形・周波数表アドレス分
+        }
+
+        int tone = 0;
+        int n163ChannelCount = (expdevice & Expdev::N163) ? n163ChannelCounts.at(musiclist[i]) : 8;
+        readBrackets((int)ss.tellg(), trheadsize, trhead, musdata, tone, n163ChannelCount);
+        trhead.push_back(0xff);             //トラックヘッダ終端
+        trhead.push_back(lengthtbl[3]);     //デフォルトのデフォルト音長（4分音符）
+
+        if (expdevice & Expdev::FDS)
+        {
+            trhead.push_back(fds_wavaddr & 0xff); //FDSの波形アドレス
+            trhead.push_back(fds_wavaddr >> 8);
+            trhead.push_back(fds_modaddr & 0xff); //FDSのモジュレータ波形アドレス
+            trhead.push_back(fds_modaddr >> 8);
+        }
+        if (expdevice & Expdev::N163)
+        {
+            trhead.push_back(n163ChannelCount); //N163の発音数
+            trhead.push_back(n163WaveDataSize); //N163の波形データサイズ
+            trhead.push_back(n163_wavaddr & 0xff); //N163の波形アドレス
+            trhead.push_back(n163_wavaddr >> 8);
+            int freqTableBaseAddress = n163FreqTableBaseAddresses.at(n163ChannelCount);
+            trhead.push_back(freqTableBaseAddress & 0xff); //N163周波数表のベースアドレス
+            trhead.push_back(freqTableBaseAddress >> 8);
+        }
+
+        head.push_back(totalpos & 0xff);
+        head.push_back(totalpos >> 8);
+        totalpos += trhead.size() + musdata.size();
+        body.insert(body.end(), trhead.begin(), trhead.end());
+        body.insert(body.end(), musdata.begin(), musdata.end());
+    }
+
+
+    seqdata.insert(seqdata.end(), head.begin(), head.end());
+    seqdata.insert(seqdata.end(), body.begin(), body.end());
+
+    ifs.close();
+}
+
+
+//指定位置より前で最後に現れる#timebaseを適用し、音長テーブルを作り直す
+void MMLReader::applyTimebaseAt(int endpos)
+{
+    const std::string& src = sourceText;
+    if (endpos < 0 || endpos > static_cast<int>(src.size()))
+    {
+        endpos = static_cast<int>(src.size());
+    }
+
+    int activeTimebase = 96;
+    size_t lineStart = 0;
+    while (lineStart < static_cast<size_t>(endpos))
+    {
+        size_t lineEnd = src.find('\n', lineStart);
+        if (lineEnd == std::string::npos)
+        {
+            lineEnd = src.size();
+        }
+
+        size_t endLimit = static_cast<size_t>(endpos);
+        size_t scanEnd = lineEnd < endLimit ? lineEnd : endLimit;
+        std::string line = src.substr(lineStart, scanEnd - lineStart);
+        size_t comment = line.find("//");
+        if (comment != std::string::npos)
+        {
+            line.resize(comment);
+        }
+
+        size_t pos = 0;
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t' || line[pos] == '\r'))
+        {
+            pos++;
+        }
+
+        if (pos < line.size() && line[pos] == '#')
+        {
+            pos++;
+            while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
             {
                 pos++;
             }
 
-            if (pos < line.size() && line[pos] == '#')
+            const std::string key = "timebase";
+            bool match = pos + key.size() <= line.size();
+            for (size_t j = 0; match && j < key.size(); j++)
             {
-                pos++;
+                match = std::tolower(static_cast<unsigned char>(line[pos + j])) == key[j];
+            }
+
+            if (match)
+            {
+                pos += key.size();
                 while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
                 {
                     pos++;
                 }
 
-                const std::string key = "timebase";
-                bool match = pos + key.size() <= line.size();
-                for (size_t j = 0; match && j < key.size(); j++)
+                std::string value;
+                while (pos < line.size() && line[pos] >= '0' && line[pos] <= '9')
                 {
-                    match = std::tolower(static_cast<unsigned char>(line[pos + j])) == key[j];
+                    value += line[pos];
+                    pos++;
                 }
 
-                if (match)
+                if (!value.empty())
                 {
-                    pos += key.size();
-                    while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
-                    {
-                        pos++;
-                    }
-
-                    std::string value;
-                    while (pos < line.size() && line[pos] >= '0' && line[pos] <= '9')
-                    {
-                        value += line[pos];
-                        pos++;
-                    }
-
-                    if (!value.empty())
-                    {
-                        activeTimebase = std::atoi(value.c_str());
-                    }
+                    activeTimebase = std::atoi(value.c_str());
                 }
             }
-
-            if (lineEnd == src.size())
-            {
-                break;
-            }
-            lineStart = lineEnd + 1;
         }
 
-        timebase = activeTimebase;
-        lengthtbl.clear();
-        makeLengthTbl(lengthtbl);
-    };
-
-    for (int i = 0; i < music; i++)
-    {
-        bool foundMusic = false;
-
-        while (findStr("music"))
+        if (lineEnd == src.size())
         {
-            skipSpace();
-            if (!(getMultiDigit(n) && n == musiclist[i]))
-            {
-                continue;
-            }
-
-		    std::vector<unsigned char> trhead;
-            std::vector<unsigned char> musdata;
-            foundMusic = true;
-            applyTimebaseAt(static_cast<int>(ss.tellg()));
-            if (findStr("{"))
-            {
-                int seek = (int)ss.tellg();
-                int curline = linenum;
-                int track = 0;
-
-                while (!ss.eof())                  //トラック数を取得
-                {
-                    if (findStr("track", "}"))
-                    {
-                        track++;
-                    }
-                    else
-                    {
-                        break;
-                    }
-                }
-
-                if (track == 0)
-                {
-                    std::cerr << "No track." << std::endl;
-                    exit(1);
-                }
-
-                linenum = curline;
-                ss.clear();
-                ss.seekg(seek);    //読み込み位置を戻す
-
-                //トラック数 x 4byte（トラックのアドレスとトラック番号と音源番号） + トラックヘッダの終端コード + デフォ音長データ
-                int trheadsize = track * 4 + 1 + 1;
-                if (expdevice & Expdev::FDS)
-                {
-					trheadsize += 4; //FDSの波形アドレス分
-                }
-                if (expdevice & Expdev::N163)
-                {
-                    trheadsize += 6; //N163の発音数、波形データサイズ、波形・周波数表アドレス分
-                }
-
-                int tone = 0;
-                int n163ChannelCount = (expdevice & Expdev::N163) ? n163ChannelCounts.at(musiclist[i]) : 8;
-                readBrackets((int)ss.tellg(), trheadsize, trhead, musdata, tone, n163ChannelCount);
-                trhead.push_back(0xff);             //トラックヘッダ終端
-                trhead.push_back(lengthtbl[3]);     //デフォルトのデフォルト音長（4分音符）
-
-                if (expdevice & Expdev::FDS)
-                {
-                    trhead.push_back(fds_wavaddr & 0xff); //FDSの波形アドレス
-                    trhead.push_back(fds_wavaddr >> 8);
-                    trhead.push_back(fds_modaddr & 0xff); //FDSのモジュレータ波形アドレス
-                    trhead.push_back(fds_modaddr >> 8);
-                }
-                if (expdevice & Expdev::N163)
-                {
-                    trhead.push_back(n163ChannelCount); //N163の発音数
-                    trhead.push_back(n163WaveDataSize); //N163の波形データサイズ
-                    trhead.push_back(n163_wavaddr & 0xff); //N163の波形アドレス
-                    trhead.push_back(n163_wavaddr >> 8);
-                    int freqTableBaseAddress = n163FreqTableBaseAddresses.at(n163ChannelCount);
-                    trhead.push_back(freqTableBaseAddress & 0xff); //N163周波数表のベースアドレス
-                    trhead.push_back(freqTableBaseAddress >> 8);
-                }
-
-                head.push_back(totalpos & 0xff);
-                head.push_back(totalpos >> 8);
-                totalpos += trhead.size() + musdata.size();
-                std::copy(trhead.begin(), trhead.end(), std::back_inserter(body));
-                std::copy(musdata.begin(), musdata.end(), std::back_inserter(body));
-
-                linenum = 1;
-                ss.clear();
-                ss.seekg(0);    //読み込み位置を戻す
-            }
             break;
         }
-
-        if (!foundMusic)
-        {
-            std::cerr << "Music" << musiclist[i] << " is not found." << std::endl;
-            exit(1);
-        }
+        lineStart = lineEnd + 1;
     }
 
-
-    std::copy(head.begin(), head.end(), std::back_inserter(seqdata));
-    std::copy(body.begin(), body.end(), std::back_inserter(seqdata));
-
-    ifs.close();
+    timebase = activeTimebase;
+    lengthtbl.clear();
+    makeLengthTbl(lengthtbl);
 }
 
 
@@ -1263,11 +1253,21 @@ void MMLReader::replaceMacro(std::map<std::string, std::string, cmpByStringLengt
     bool isMusic = false;
     bool isSub = false;
     std::string buf;
+    std::string lower;
+
+    // "$名前"の文字列は行ごとに作り直さず、最初に一度だけ作っておく（順序はmacrolistと同じ長い順）
+    std::vector<std::pair<std::string, const std::string*>> macros;
+    macros.reserve(macrolist.size());
+    for (const auto& [k, v] : macrolist)
+    {
+        macros.emplace_back("$" + k, &v);
+    }
 
     while (std::getline(ss, buf))
     {
-        std::string lower;
-        std::transform(buf.begin(), buf.end(), std::back_inserter(lower), tolower);
+        lower.resize(buf.size());
+        std::transform(buf.begin(), buf.end(), lower.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
         if (lower.find("music") != std::string::npos)
         {
@@ -1291,23 +1291,16 @@ void MMLReader::replaceMacro(std::map<std::string, std::string, cmpByStringLengt
                 isSub = false;
             }
 
-            for (const auto& [k, v] : macrolist)
+            for (const auto& [name, value] : macros)
             {
-                std::string name = "$" + k;
-
-                while (true && !ss.eof())
+                while (!ss.eof())
                 {
                     auto rpos = buf.find(name);
-                    if (rpos != std::string::npos && rpos < bpos)
-                    {
-                        std::string pre = buf.substr(0, rpos);
-                        std::string post = buf.substr(rpos + name.length(), buf.length());
-                        buf = pre + v + post;
-                    }
-                    else
+                    if (rpos == std::string::npos || rpos >= bpos)
                     {
                         break;
                     }
+                    buf.replace(rpos, name.length(), *value);
                 }
             }
         }
@@ -1372,88 +1365,6 @@ void MMLReader::readSubRoutine(int& subsize)
         }
 
         bytes.swap(patched);
-    };
-
-    auto applyTimebaseAt = [&](int endpos)
-    {
-        const std::string& src = sourceText;
-        if (endpos < 0 || endpos > static_cast<int>(src.size()))
-        {
-            endpos = static_cast<int>(src.size());
-        }
-
-        int activeTimebase = 96;
-        size_t lineStart = 0;
-        while (lineStart < static_cast<size_t>(endpos))
-        {
-            size_t lineEnd = src.find('\n', lineStart);
-            if (lineEnd == std::string::npos)
-            {
-                lineEnd = src.size();
-            }
-
-            size_t endLimit = static_cast<size_t>(endpos);
-            size_t scanEnd = lineEnd < endLimit ? lineEnd : endLimit;
-            std::string line = src.substr(lineStart, scanEnd - lineStart);
-            size_t comment = line.find("//");
-            if (comment != std::string::npos)
-            {
-                line.resize(comment);
-            }
-
-            size_t pos = 0;
-            while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t' || line[pos] == '\r'))
-            {
-                pos++;
-            }
-
-            if (pos < line.size() && line[pos] == '#')
-            {
-                pos++;
-                while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
-                {
-                    pos++;
-                }
-
-                const std::string key = "timebase";
-                bool match = pos + key.size() <= line.size();
-                for (size_t j = 0; match && j < key.size(); j++)
-                {
-                    match = std::tolower(static_cast<unsigned char>(line[pos + j])) == key[j];
-                }
-
-                if (match)
-                {
-                    pos += key.size();
-                    while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
-                    {
-                        pos++;
-                    }
-
-                    std::string value;
-                    while (pos < line.size() && line[pos] >= '0' && line[pos] <= '9')
-                    {
-                        value += line[pos];
-                        pos++;
-                    }
-
-                    if (!value.empty())
-                    {
-                        activeTimebase = std::atoi(value.c_str());
-                    }
-                }
-            }
-
-            if (lineEnd == src.size())
-            {
-                break;
-            }
-            lineStart = lineEnd + 1;
-        }
-
-        timebase = activeTimebase;
-        lengthtbl.clear();
-        makeLengthTbl(lengthtbl);
     };
 
 
@@ -1625,8 +1536,8 @@ void MMLReader::readEnvelope(int& envsize)
                                             ebody[ebody.size() - 1] = 0; //最後の値を0にして次のエンベロープに流れないようにする
                                         }
 
-                                        std::copy(ehead.begin(), ehead.end(), std::back_inserter(env.data));
-                                        std::copy(ebody.begin(), ebody.end(), std::back_inserter(env.data));
+                                        env.data.insert(env.data.end(), ehead.begin(), ehead.end());
+                                        env.data.insert(env.data.end(), ebody.begin(), ebody.end());
                                         env.num = envnum;
                                         env.addr = totalpos + envsize;
                                         envsize += env.data.size();
@@ -1974,7 +1885,7 @@ void MMLReader::readWaveData(std::vector<unsigned char>& out)
         for (const auto& [wavnum, data] : wavdata)
         {
             out[wavnum] = slot++;
-            std::copy(data.begin(), data.end(), std::back_inserter(out));
+            out.insert(out.end(), data.begin(), data.end());
         }
     }
 }
@@ -3923,12 +3834,12 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
 
                 for (const auto& t : tracks)
                 {
-                    std::copy(t.data.begin(), t.data.end(), std::back_inserter(trbody));
+                    trbody.insert(trbody.end(), t.data.begin(), t.data.end());
                 }
             }
             else //トラックヘッダがない＝サブルーチンの場合
             {
-                std::copy(data.begin(), data.end(), std::back_inserter(trbody));
+                trbody.insert(trbody.end(), data.begin(), data.end());
             }
             return; //1曲ずつ読むのでここでreturnする
         default:
@@ -3944,7 +3855,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
 }
 
 
-bool MMLReader::skipUntil(std::string input)
+bool MMLReader::skipUntil(std::string_view input)
 {
     char c;
 
@@ -4078,7 +3989,7 @@ bool MMLReader::skipSpaceUntilNextLine()
 }
 
 
-bool MMLReader::findStr(std::string str, std::string exclude)
+bool MMLReader::findStr(std::string_view str, std::string_view exclude)
 {
     char c;
     size_t pos = 0;
@@ -4134,7 +4045,7 @@ bool MMLReader::findStr(std::string str, std::string exclude)
 }
 
 
-bool MMLReader::findStr(std::string str)
+bool MMLReader::findStr(std::string_view str)
 {
     char c;
     size_t pos = 0;
@@ -4185,7 +4096,7 @@ bool MMLReader::isNextChar(char input)
 }
 
 //次に来る文字列が指定した文字列と同じかどうか判定する
-bool MMLReader::isNextStr(std::string str)
+bool MMLReader::isNextStr(std::string_view str)
 {
     char c;
     size_t pos = 0;
