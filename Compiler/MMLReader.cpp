@@ -1164,86 +1164,173 @@ void MMLReader::readDifinitions()
 
 void MMLReader::readMacro(std::map<std::string, std::string, cmpByStringLength>& macrolist)
 {
-    char c;
-    bool isTrack = false;
-    bool isMusic = false;
+    // マクロ定義は { } の外にある "$名前 { 本体 }" だけ。
+    // Musicやサブルーチン、エンベロープなどの { } の中にある $ はマクロの呼び出しなので定義として扱わない。
+    const std::string src = ss.str();
+    const size_t size = src.size();
+    size_t pos = 0;
+    int depth = 0;
 
-    while (ss.get(c))
+    // コメントなら読み飛ばしてtrueを返す（改行は数える）
+    auto skipCommentAt = [&]()
     {
-        skipSpace();
-        skipComment();
-        skipSpace();
-        if (c == '$')
+        if (src[pos] != '/' || pos + 1 >= size)
         {
-            getc(c);
-            if (c != '$')
-            {
-                if (!isMusic)
-                {
-                    std::string mname;
-                    std::string mbody;
-
-                    while (c != '{' && !ss.eof())
-                    {
-                        mname += c;
-                        skipSpace();
-                        skipComment();
-                        skipSpace();
-                        getc(c);
-                    }
-
-                    if (!mname.empty())
-                    {
-                        if (macrolist.count(mname))
-                        {
-                            std::cerr << "Line " << linenum << " : Macro $" << mname << " is already exists." << std::endl;
-                            exit(1);
-                        }
-                    }
-
-                    getc(c);
-                    while (c != '}' && !ss.eof())
-                    {
-                        mbody += c;
-                        skipSpace();
-                        skipComment();
-                        skipSpace();
-                        getc(c);
-                    }
-
-                    if (!mbody.empty())
-                    {
-                        macrolist[mname] = mbody;
-                    }
-                }
-            }
+            return false;
         }
-        else if (c == '\n')
+
+        if (src[pos + 1] == '/')
+        {
+            while (pos < size && src[pos] != '\n')
+            {
+                pos++;
+            }
+            return true;
+        }
+
+        if (src[pos + 1] == '*')
+        {
+            pos += 2;
+            while (pos < size && !(src[pos] == '*' && pos + 1 < size && src[pos + 1] == '/'))
+            {
+                if (src[pos] == '\n')
+                {
+                    linenum++;
+                }
+                pos++;
+            }
+            if (pos >= size)
+            {
+                std::cerr << "No end of comment." << std::endl;
+                exit(1);
+            }
+            pos += 2;
+            return true;
+        }
+
+        return false;
+    };
+
+    // 空白とコメントを除いて、stopの手前までの文字列を読む。stopは読み飛ばす
+    auto readUntil = [&](char stop, std::string& out)
+    {
+        while (pos < size)
+        {
+            char c = src[pos];
+            if (c == stop)
+            {
+                pos++;
+                return true;
+            }
+            if (skipCommentAt())
+            {
+                continue;
+            }
+            if (c == '\n')
+            {
+                linenum++;
+            }
+            else if (c != ' ' && c != '\t' && c != '\r')
+            {
+                out += c;
+            }
+            pos++;
+        }
+        return false;
+    };
+
+    while (pos < size)
+    {
+        char c = src[pos];
+
+        if (skipCommentAt())
+        {
+            continue;
+        }
+
+        if (c == '"')   // #Titleなどの文字列の中は見ない
+        {
+            pos++;
+            while (pos < size && src[pos] != '"' && src[pos] != '\n')
+            {
+                pos++;
+            }
+            if (pos < size && src[pos] == '"')
+            {
+                pos++;
+            }
+            continue;
+        }
+
+        if (c == '#' && depth == 0)    // #命令の行は16進数の$を含むことがあるので見ない
+        {
+            while (pos < size && src[pos] != '\n')
+            {
+                pos++;
+            }
+            continue;
+        }
+
+        if (c == '\n')
         {
             linenum++;
         }
+        else if (c == '{')
+        {
+            depth++;
+        }
         else if (c == '}')
         {
-            if (isMusic)
+            if (depth > 0)
             {
-                isMusic = false;
-                isTrack = false;
+                depth--;
             }
         }
-        else if (c == 't' || c == 'T')
+        else if (c == '$' && depth == 0)
         {
-            if (isNextStr("rack"))
+            pos++;
+            if (pos < size && src[pos] == '$')
             {
-                isTrack = true;
+                pos++;
+                continue;
             }
-        }
-        else if (c == 'm' || c == 'M')
-        {
-            if (isNextStr("usic"))
+
+            int defline = linenum;
+            std::string mname;
+            std::string mbody;
+
+            if (!readUntil('{', mname))
             {
-                isMusic = true;
+                std::cerr << "Line " << defline << " : Macro definition has no '{'." << std::endl;
+                exit(1);
             }
+
+            if (mname.empty())
+            {
+                std::cerr << "Line " << defline << " : Missing macro name." << std::endl;
+                exit(1);
+            }
+
+            if (macrolist.count(mname))
+            {
+                std::cerr << "Line " << defline << " : Macro $" << mname << " is already exists." << std::endl;
+                exit(1);
+            }
+
+            if (!readUntil('}', mbody))
+            {
+                std::cerr << "Line " << defline << " : Macro $" << mname << " has no '}'." << std::endl;
+                exit(1);
+            }
+
+            if (!mbody.empty())
+            {
+                macrolist[mname] = mbody;
+            }
+            continue;
         }
+
+        pos++;
     }
 }
 
@@ -1293,14 +1380,22 @@ void MMLReader::replaceMacro(std::map<std::string, std::string, cmpByStringLengt
 
             for (const auto& [name, value] : macros)
             {
-                while (!ss.eof())
+                size_t from = 0;
+                while (true)
                 {
-                    auto rpos = buf.find(name);
+                    auto rpos = buf.find(name, from);
                     if (rpos == std::string::npos || rpos >= bpos)
                     {
                         break;
                     }
                     buf.replace(rpos, name.length(), *value);
+                    // 置換で行の長さが変わるので、閉じ括弧の位置もずらす
+                    if (bpos != std::string::npos)
+                    {
+                        bpos = bpos - name.length() + value->length();
+                    }
+                    // 展開した本体の中は同じマクロで再び探さない（自分自身を含む本体で無限ループしないように）
+                    from = rpos + value->length();
                 }
             }
         }
