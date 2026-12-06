@@ -79,27 +79,18 @@ SSwpEnd_L:		.res	MAX_TRACK	;ソフトウェアスイープの終了値（相対�
 SSwpEnd_H:		.res	MAX_TRACK	;ソフトウェアスイープの終了値（相対値）
 SSwpEnd_X:		.res	MAX_TRACK
 SSwpCtr:		.res	MAX_TRACK	;ソフトウェアスイープのカウンタ
-VEnvAddr_L:		.res	MAX_TRACK	;音量エンベロープのアドレスL
-VEnvAddr_H:		.res	MAX_TRACK	;音量エンベロープのアドレスH
-VEnvPos:		.res	MAX_TRACK	;音量エンベロープの現在位置
-VEnvCtr:		.res	MAX_TRACK	;音量エンベロープのカウンタ
-VEnvDelay:		.res	MAX_TRACK	;音量エンベロープのディレイ
-FEnvAddr_L:		.res	MAX_TRACK	;音程エンベロープ以下省略
-FEnvAddr_H:		.res	MAX_TRACK
-FEnvPos:		.res	MAX_TRACK
-FEnvCtr:		.res	MAX_TRACK
-FEnvDelay:		.res	MAX_TRACK
-FEnvShift:		.res	MAX_TRACK
-NEnvAddr_L:		.res	MAX_TRACK	;ノートエンベロープ
-NEnvAddr_H:		.res	MAX_TRACK
-NEnvPos:		.res	MAX_TRACK
-NEnvCtr:		.res	MAX_TRACK
-NEnvDelay:		.res	MAX_TRACK
-TEnvAddr_L:		.res	MAX_TRACK	;音色エンベロープ
-TEnvAddr_H:		.res	MAX_TRACK
-TEnvPos:		.res	MAX_TRACK
-TEnvCtr:		.res	MAX_TRACK
-TEnvDelay:		.res	MAX_TRACK
+EnvAddr_L:		.res	MAX_TRACK * 4	;エンベロープのアドレスL（音量・音程・ノート・音色の順にMAX_TRACKずつ）
+EnvAddr_H:		.res	MAX_TRACK * 4	;エンベロープのアドレスH
+EnvPos:			.res	MAX_TRACK * 4	;エンベロープの現在位置
+EnvCtr:			.res	MAX_TRACK * 4	;エンベロープのカウンタ
+EnvDelay:		.res	MAX_TRACK * 4	;エンベロープのディレイ
+FEnvShift:		.res	MAX_TRACK		;音程エンベロープのシフト量
+ENV_VOL			=	0				;エンベロープ配列の種別オフセット
+ENV_FREQ		=	MAX_TRACK
+ENV_NOTE		=	MAX_TRACK * 2
+ENV_TONE		=	MAX_TRACK * 3
+VEnvPos			=	EnvPos + ENV_VOL
+VEnvCtr			=	EnvCtr + ENV_VOL
 HSwpReg:		.res	MAX_TRACK	;ハードウェアスイープレジスタに書き込む値
 HEnvReg:		.res	MAX_TRACK	;ハードウェアエンベロープレジスタに書き込む値
 LoopDepth:		.res	MAX_TRACK	;ループ深度
@@ -359,12 +350,10 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta SpdFreq_H
 		sta SpdCtr_L
 		sta SpdCtr_H
-		.ifdef FLAT_TRACK_DATA
-		lda #0
-		.elseif .defined(MMC3) .or .defined(VRC6) .or .defined(VRC7) .or .defined(MMC5) .or .defined(SS5B) .or .defined(N163)
+		.ifndef FLAT_TRACK_DATA
+		.if .defined(MMC3) .or .defined(VRC6) .or .defined(VRC7) .or .defined(MMC5) .or .defined(SS5B) .or .defined(N163)
 		lda #2
-		.else
-		lda #0
+		.endif
 		.endif
 		sta DrvBankedMode
 		lda #$ff				;↓初回必ず実行したいので$ffを書き込んでおく
@@ -388,8 +377,8 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta Detune, x
 		sta VEnvCtr, x
 		sta VEnvPos, x
-		sta EnvFrags, x
 		sta Tone, x
+		sta FEnvShift, x
 		sta Frags, x
 		txa
 		sec
@@ -405,8 +394,6 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta Tone, x
 	:
 .endif
-		lda #0
-		sta FEnvShift, x
 .ifdef N163
 		lda #0
 		sta N163WaveOffset, x
@@ -673,8 +660,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 ; 1トラック分のエンベロープを更新する。トラックの走査は呼び出し側で行う。
 .proc process_envelope
 		lda Device, x
-		cmp #$ff
-		beq next				;未使用トラックは処理しない
+		bmi next				;未使用トラックは処理しない
 		lda Frags, x
 		and #FRAG_END
 		bne next				;終了フラグが立っていたら処理しない
@@ -813,8 +799,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	envelope:
 		jsr process_envelope
 		dex
-		bmi done
-		jmp start
+		bpl start
 	done:
 		rts
 .endproc
@@ -843,8 +828,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		
 	unknown_cmd:
 		; 未知のコマンドは無視
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
 	lower_cmd:
 		sec
@@ -874,44 +858,43 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		
 	def_note:
 		sta NoteN, x
-		lda Frags, x
-		and #FRAG_KEYON_DIS	;キーオン無効ならA=FRAG_KEYON_DIS（元から立っているのでoraしても変わらない）
-		bne @N
-		lda #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
-	@N:
-		ora Frags, x
-		and #FRAG_LOAD_CLR		;ロードフラグを降ろす
-		sta Frags, x
-		lda EnvFrags, x
-		and #FRAG_ENV_DIS_CLR	;エンベロープ無効フラグを降ろす
-		sta EnvFrags, x
 		lda DefLen, x
-		sta LenCtr, x
-		lda #1
-		jmp addptr
-		
+		ldy #1				;コマンド長
+		bne note_on			;常に分岐
+
 	len_note:
-		sec
-		sbc #$80
+		and #$7f			;$80～$eb → $00～$6b
 		sta NoteN, x
-		lda Frags, x
-		and #FRAG_KEYON_DIS	;キーオン無効ならA=FRAG_KEYON_DIS（元から立っているのでoraしても変わらない）
-		bne @N
-		lda #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
-	@N:
-		ora Frags, x
-		and #FRAG_LOAD_CLR		;ロードフラグを降ろす
-		sta Frags, x
-		lda EnvFrags, x
-		and #FRAG_ENV_DIS_CLR	;エンベロープ無効フラグを降ろす
-		sta EnvFrags, x
 		ldy #1
 		lda (Work), y
+		iny					;コマンド長
+	note_on:				;a=音長 y=コマンド長
 		sta LenCtr, x
-		lda #2
+		lda Frags, x
+		and #FRAG_KEYON_DIS	;キーオン無効ならA=FRAG_KEYON_DIS（元から立っているのでoraしても変わらない）
+		bne @N
+		lda #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
+	@N:
+		ora Frags, x
+		and #FRAG_LOAD_CLR		;ロードフラグを降ろす
+		sta Frags, x
+		lda EnvFrags, x
+		and #FRAG_ENV_DIS_CLR	;エンベロープ無効フラグを降ろす
+		sta EnvFrags, x
+		tya
 		jmp addptr
 
 	def_rest:			;音長なし休符
+		lda DefLen, x
+		ldy #1				;コマンド長
+		bne rest_on			;常に分岐
+
+	len_rest:			;音長あり休符
+		ldy #1
+		lda (Work), y
+		iny					;コマンド長
+	rest_on:				;a=音長 y=コマンド長
+		sta LenCtr, x
 		lda Frags, x
 		and #FRAG_IS_KEYON		;キーオン中でなければキーオフはしない（A=0のままoraする）
 		beq	@N
@@ -920,11 +903,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ora Frags, x
 		and #FRAG_IS_KEYON_CLR & FRAG_LOAD_CLR	;キーオン中フラグとロードフラグを降ろす
 		sta Frags, x
-		lda DefLen, x
-		sta LenCtr, x
-		lda #1
+		tya
 		jmp addptr
-		
+
 	loop_start:			;ループ開始
 		lda LoopDepth, x
 		clc
@@ -936,8 +917,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		ldy Work + 2
 		sta LoopN, y
-		lda #2
-		jsr addptr
+		jsr addptr2
 		lda Ptr_L, x
 		sta LoopAddr_L, y
 		lda Ptr_H, x
@@ -963,11 +943,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sec
 		sbc #MAX_TRACK
 		sta LoopDepth, x	;ループを抜けたら深度減算
-		lda #1
-		jmp addptr
+		jmp addptr1
 	@E3:
-		lda #1
-		jsr addptr
+		jsr addptr1
 		lda Ptr_L, x
 		pha
 		lda LoopAddr_L, y
@@ -999,15 +977,13 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta LoopDepth, x	;ループを抜けたら深度減算
 		rts
 	@E:
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
 	gate:					;ゲート
 		ldy #1
 		lda (Work), y
 		sta Gate, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	rel_shift:				;相対キーシフト(k)
 		ldy #1
@@ -1015,22 +991,19 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		clc
 		adc KeyShift, x
 		sta KeyShift, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	abs_shift:				;絶対キーシフト(K)
 		ldy #1
 		lda (Work), y
 		sta KeyShift, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	tai_slur:				;タイ・スラー
 		lda Frags, x
 		ora #FRAG_KEYON_DIS				;キーオン無効フラグを立てる
 		sta Frags, x
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
 	tone:					;音色指定
 		lda EnvFrags, x
@@ -1060,8 +1033,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		and #$20
 		eor #$20
 		sta SS5BTone + 2
-		lda #2
-		jmp addptr
+		jmp addptr2
 	@N:
 .endif
 		ldy #1
@@ -1073,8 +1045,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		asl
 		ora Work + 6
 		sta Tone, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 	@D:
 		ldy #1
 		lda (Work), y
@@ -1089,8 +1060,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldy #4
 		lda (Work), y
 		sta DpcmLoop
-		lda #5
-		jmp addptr
+		jmp addptr5
 		
 	tempo:					;フレームスキップ方向と16bit加算値（テンポ）
 		ldy #1
@@ -1120,8 +1090,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		iny
 		lda (Work), y
 		sta SpdFreq_H
-		lda #4
-		jmp addptr
+		jmp addptr4
 		
 	play:					;指定した曲番号のデータを再生
 		ldy #1
@@ -1131,35 +1100,12 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldx SeqAddr_H
 		jsr drv_sndreq
 		ldx ProcTr
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	volume_env:				;音量エンベロープ。引数はアドレスL、アドレスH、ディレイ
-		lda EnvFrags, x
-		ora #FRAG_VENV		;フラグを立てる
-		sta EnvFrags, x
-		ldy #1
-		lda (Work), y
-		sta VEnvAddr_L, x
-		ldy #2
-		lda (Work), y
-		sta VEnvAddr_H, x
-		ldy #3
-		lda (Work), y
-		sta VEnvDelay, x
-		lda #1
-		sta VEnvCtr, x
-		lda #1
-		sta VEnvPos, x
-		clc
-		lda VEnvAddr_L, x	;相対アドレスを絶対アドレスに直す
-		adc SeqAddr_L
-		sta VEnvAddr_L, x
-		lda VEnvAddr_H, x
-		adc SeqAddr_H
-		sta VEnvAddr_H, x
-		lda #4
-		jmp addptr
+		lda #FRAG_VENV
+		ldy #ENV_VOL
+		beq set_env			;常に分岐
 		
 	volume_env_clear:		;音量エンベロープのクリア
 		lda EnvFrags, x
@@ -1167,103 +1113,58 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta EnvFrags, x
 		lda TrVolume, x
 		sta Volume, x		;音量を戻す
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
-	freq_env:				;音程エンベロープ。引数はアドレスL、アドレスH、ディレイ
-		lda EnvFrags, x
-		ora #FRAG_FENV		;フラグを立てる
-		sta EnvFrags, x
-		ldy #1
-		lda (Work), y
-		sta FEnvAddr_L, x
-		ldy #2
-		lda (Work), y
-		sta FEnvAddr_H, x
-		ldy #3
-		lda (Work), y
-		sta FEnvDelay, x
-		lda #1
-		sta FEnvCtr, x
-		lda #1
-		sta FEnvPos, x
-		clc
-		lda FEnvAddr_L, x	;相対アドレスを絶対アドレスに直す
-		adc SeqAddr_L
-		sta FEnvAddr_L, x
-		lda FEnvAddr_H, x
-		adc SeqAddr_H
-		sta FEnvAddr_H, x
-		lda #4
-		jmp addptr
+	freq_env:				;音程エンベロープ
+		lda #FRAG_FENV
+		ldy #ENV_FREQ
+		bne set_env			;常に分岐
 		
 	freq_env_clear:			;音程エンベロープのクリア
 		lda EnvFrags, x
 		and #FRAG_FENV_CLR	;フラグを降ろす
 		sta EnvFrags, x
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
-	note_env:				;ノートエンベロープ。引数はアドレスL、アドレスH、ディレイ
-		lda EnvFrags, x
-		ora #FRAG_NENV		;フラグを立てる
-		sta EnvFrags, x
-		ldy #1
-		lda (Work), y
-		sta NEnvAddr_L, x
-		ldy #2
-		lda (Work), y
-		sta NEnvAddr_H, x
-		ldy #3
-		lda (Work), y
-		sta NEnvDelay, x
-		lda #1
-		sta NEnvCtr, x
-		lda #1
-		sta NEnvPos, x
-		clc
-		lda NEnvAddr_L, x	;相対アドレスを絶対アドレスに直す
-		adc SeqAddr_L
-		sta NEnvAddr_L, x
-		lda NEnvAddr_H, x
-		adc SeqAddr_H
-		sta NEnvAddr_H, x
-		lda #4
-		jmp addptr
+	note_env:				;ノートエンベロープ
+		lda #FRAG_NENV
+		ldy #ENV_NOTE
+		bne set_env			;常に分岐
 		
 	note_env_clear:			;ノートエンベロープのクリア
 		lda EnvFrags, x
 		and #FRAG_NENV_CLR	;フラグを降ろす
 		sta EnvFrags, x
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
-	tone_env:				;音色エンベロープ。引数はアドレスL、アドレスH、ディレイ
-		lda EnvFrags, x
-		ora #FRAG_TENV		;フラグを立てる
+	tone_env:				;音色エンベロープ
+		lda #FRAG_TENV
+		ldy #ENV_TONE
+	set_env:				;a=エンベロープのフラグ y=エンベロープ配列の種別オフセット
+		ora EnvFrags, x		;フラグを立てる
 		sta EnvFrags, x
+		sty Work + 2
+		txa
+		clc
+		adc Work + 2
+		tax
 		ldy #1
 		lda (Work), y
-		sta TEnvAddr_L, x
-		ldy #2
-		lda (Work), y
-		sta TEnvAddr_H, x
-		ldy #3
-		lda (Work), y
-		sta TEnvDelay, x
-		lda #1
-		sta TEnvCtr, x
-		lda #1
-		sta TEnvPos, x
 		clc
-		lda TEnvAddr_L, x	;相対アドレスを絶対アドレスに直す
-		adc SeqAddr_L
-		sta TEnvAddr_L, x
-		lda TEnvAddr_H, x
+		adc SeqAddr_L		;相対アドレスを絶対アドレスに直す
+		sta EnvAddr_L, x
+		iny
+		lda (Work), y
 		adc SeqAddr_H
-		sta TEnvAddr_H, x
-		lda #4
-		jmp addptr
+		sta EnvAddr_H, x
+		iny
+		lda (Work), y
+		sta EnvDelay, x
+		lda #1
+		sta EnvCtr, x
+		sta EnvPos, x
+		ldx ProcTr
+		jmp addptr4
 		
 	tone_env_clear:			;音色エンベロープのクリア
 		lda EnvFrags, x
@@ -1278,8 +1179,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lsr
 		ora Work + 6
 		sta Tone, x
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
 	track_end:				;トラック終了
 		clc
@@ -1300,24 +1200,8 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta Frags, x
 		rts
 		
-	len_rest:				;音長あり休符
-		lda Frags, x
-		and #FRAG_IS_KEYON		;キーオン中でなければキーオフはしない（A=0のままoraする）
-		beq	@N
-		lda #FRAG_KEYOFF		;キーオフフラグを立てる
-	@N:
-		ora Frags, x
-		and #FRAG_IS_KEYON_CLR & FRAG_LOAD_CLR	;キーオン中フラグとロードフラグを降ろす
-		sta Frags, x
-		ldy #1
-		lda (Work), y
-		sta LenCtr, x
-		lda #2
-		jmp addptr
-		
 	inf_loop_def:			;無限ループ設定
-		lda #1
-		jsr addptr
+		jsr addptr1
 		lda Ptr_L, x
 		sta InfLoopAddr_L, x
 		lda Ptr_H, x
@@ -1328,8 +1212,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldy #1
 		lda (Work), y
 		sta DefLen, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	volume:					;ボリューム指定
 		ldy #1
@@ -1346,33 +1229,28 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda #0
 	@P:
 		sta TrVolume, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 	@abs:
 		sta TrVolume, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 
 	freq_env_shift:			;音程エンベロープシフト
 		ldy #1
 		lda (Work), y
 		sta FEnvShift, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	detune:					;デチューン
 		ldy #1
 		lda (Work), y
 		sta Detune, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	hw_sweep:				;ハードウェアスイープ
 		ldy #1
 		lda (Work), y
 		sta HSwpReg, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	hw_env:					;ハードウェアエンベロープ
 .ifdef SS5B
@@ -1407,15 +1285,13 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldy #4
 		lda (Work), y
 		sta $e000
-		lda #5
-		jsr addptr
+		jsr addptr5
 	@N:
 .endif
 		ldy #1
 		lda (Work), y
 		sta HEnvReg, x
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	sw_sweep:				;ソフトウェアスイープ
 		lda EnvFrags, x		;引数1はSpeedの符号と終了周波数（+-半音単位）。
@@ -1494,22 +1370,19 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ora #$80
 		sta SSwpDepth, x
 	@neg:
-		lda #3
-		jmp addptr
+		jmp addptr3
 
 	sw_sweep_clear:			;ソフトウェアスイープのクリア
 		lda EnvFrags, x
 		and #FRAG_SSWP_CLR	;フラグを降ろす
 		sta EnvFrags, x
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
 	disable_env:			;エンベロープ無効
 		lda EnvFrags, x
 		ora #FRAG_ENV_DIS	;エンベロープ無効フラグを立てる
 		sta EnvFrags, x
-		lda #1
-		jmp addptr
+		jmp addptr1
 		
 	mem_write:				;メモリ書き込み
 		ldy #1
@@ -1522,12 +1395,10 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		ldy #0
 		sta (Work + 2), y
-		lda #4
-		jmp addptr
+		jmp addptr4
 		
 	subroutine:				;サブルーチン
-		lda #3
-		jsr addptr
+		jsr addptr3
 		ldy #1
 		lda (Work), y
 		sta Work + 2
@@ -1565,8 +1436,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta FdsModFreq_H
 .endif
-		lda #3
-		jmp addptr
+		jmp addptr3
 		
 	fds_mod_tone:		;FDSモジュレータ番号
 .ifdef FDS
@@ -1574,8 +1444,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda (Work), y
 		sta FdsModTone
 .endif
-		lda #2
-		jmp addptr
+		jmp addptr2
 		
 	fds_mod_env:		;FDSモジュレータエンベロープ
 .ifdef FDS
@@ -1584,8 +1453,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta FdsModEnv
 		sta $4084
 .endif
-		lda #2
-		jmp addptr
+		jmp addptr2
 
 	n163_wave_setup:	;N163波形設定
 .ifdef N163
@@ -1609,8 +1477,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ora #FRAG_FREQ_TABLE_CHANGED
 		sta Frags, x
 .endif
-		lda #5
-		jmp addptr
+		jmp addptr5
 
 	vrc7_patch:		;VRC7ユーザー音色設定
 .ifdef VRC7
@@ -1860,8 +1727,7 @@ sw_sweep_delay_table:
 .endif
 .ifdef N163
 		cmp #DEV_N163_CH1
-		bcc :+
-		jmp n163
+		bcs n163
 	:
 .endif
 .ifdef SS5B
@@ -1940,8 +1806,7 @@ sw_sweep_delay_table:
 		sec
 		sbc Work + 8
 		tay
-		beq :+
-		jmp calc_loop
+		bne calc_loop
 	:	rts
 .endif
 	n163:
@@ -2118,8 +1983,7 @@ sw_sweep_delay_table:
 		jmp get
 	plus:
 		lda SSwpRate, x
-		bpl @unit_mode
-		jmp shift_plus
+		bmi shift_plus
 	@unit_mode:
 		clc
 		lda SSwpDepth, x
@@ -2487,8 +2351,7 @@ sw_sweep_delay_table:
 		bne @done
 		jsr compare_fnum
 		bcc @clamp
-		beq @clamp
-		jmp @done
+		bne @done
 	@clamp:
 		jsr clamp
 	@done:
@@ -2530,80 +2393,111 @@ sw_sweep_delay_table:
 
 ;音量エンベロープ
 .proc volenv
-		lda VEnvAddr_L, x
-		sta Work
-		lda VEnvAddr_H, x
-		sta Work + 1
-		lda #0
-		sta Work + 9
+		lda #ENV_VOL
+		jsr env_step
+		lda (Work), y		;アドレスにあるデータを取得（音量）
+		sta Volume, x
+		rts
+.endproc
+
+
+;エンベロープの位置とカウンタを進める（4種類共通）
+;入力: x=トラック番号 a=エンベロープ配列の種別オフセット
+;出力: x=トラック番号 Work=エンベロープのアドレス y=現在値の位置
+;      C=1なら二重処理中（値は取得するがカウントしない。ノート・音色は値も反映しない）
+.proc env_step
+		sta Work + 2
 		lda Frags, x
+		sta Work + 8
+		txa
+		clc
+		adc Work + 2
+		tax					;x=エンベロープ配列の添字
+		lda EnvAddr_L, x
+		sta Work
+		lda EnvAddr_H, x
+		sta Work + 1
+		lda Work + 8
 		and #FRAG_KEYON | FRAG_KEYOFF
-		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
+		beq count			;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
 		lsr					;C=キーオン A=キーオフ
 		bne keyoff			;キーオフを優先
-		bcs keyon			;ここでは必ずキーオン
-	:
+		lda #1				;キーオン位置に移動
+		sta EnvPos, x
+		clc
+		adc EnvDelay, x		;ディレイを加算
+		sta EnvCtr, x
+		jmp frame
+	keyoff:
+		ldy #0
+		cpx #MAX_TRACK
+		bcc @vol			;音量エンベロープはキーオフ無効にしない
+		lda (Work), y
+		bmi frame			;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
+		iny
+		lda (Work), y
+		sta EnvPos, x		;キーオフ位置に移動
+		jmp frame
+	@vol:
+		iny
+		lda (Work), y
+		sta EnvPos, x		;キーオフ位置に移動
+		lda #1
+		sta EnvCtr, x
+		bne frame			;常に分岐
+	count:
 		lda DrvFrags
 		and #DRV_DOUBLE
 		bne double
-		jmp count
-	double:
-		inc Work + 9
-		jmp get
-	keyon:
-		lda #1
-		sta VEnvPos, x		;キーオン位置に移動
-		clc
-		adc VEnvDelay, x	;ディレイを加算
-		sta VEnvCtr, x
-		jmp get
-	keyoff:
-		;ボリュームエンベロープはキーオフ無効しない
-		;ldy #0
-		;lda (Work), y
-		;and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		;bne get
-		ldy #1
-		lda (Work), y
-		sta VEnvPos, x		;キーオフ位置に移動
-		lda #1
-		sta VEnvCtr, x
-		jmp get
-	count:
-		lda VEnvCtr, x
+		lda EnvCtr, x
 		cmp #1
-		bne get				;カウンタが1なら位置移動してから値取得
-		inc VEnvPos, x		;エンベロープ位置移動
-		lda Frags, x		;キーオン中なら以下を実行
+		bne frame			;カウンタが1なら位置移動してから値取得
+		inc EnvPos, x		;エンベロープ位置移動
+		cpx #MAX_TRACK
+		bcc @keyon_only		;音量エンベロープはキーオン中のみループ処理する
+		ldy #0
+		lda (Work), y
+		bpl loop			;最上位ビットが立っていなければループ処理する
+	@keyon_only:
+		lda Work + 8		;キーオン中のみループ処理する
 		and #FRAG_IS_KEYON
-		beq get
-		lda VEnvPos, x
+		beq frame
+	loop:
+		lda EnvPos, x
 		ldy #1
 		cmp (Work), y
-		bne get				;ヘッダ2番目（キーオフ位置）に達したら
-		ldy #0				;ヘッダ1番目（ループ位置）に戻る
+		bne frame			;ヘッダ2番目（キーオフ位置）に達したら
+		dey					;ヘッダ1番目（ループ位置）に戻る
 		lda (Work), y
 		and #%01111111		;最上位ビットを消す
-		sta VEnvPos, x
-	get:
-		lda VEnvPos, x
+		sta EnvPos, x
+	frame:
+		lda EnvCtr, x
+		beq get				;0ならそのまま
+		cmp #1
+		bne @dec
+		lda EnvPos, x		;1ならフレーム数取得
 		asl
 		tay
-		lda (Work), y		;アドレスにあるデータを取得（音量）
-		sta Volume, x
-		lda Work + 9
-		bne end
-		lda VEnvCtr, x
-		cmp #2
-		bcc :+
-		dec VEnvCtr, x		;カウンタが2以上ならカウントダウンして終了
-		rts
-	:	cmp #0
-		beq end				;0ならそのまま終了
-		iny					;それ以外（つまり1）ならフレーム数取得
+		iny
 		lda (Work), y
-		sta VEnvCtr, x
-	end:
+		sta EnvCtr, x
+		jmp get
+	@dec:
+		dec EnvCtr, x		;カウンタが2以上ならカウントダウン
+	get:
+		lda EnvPos, x
+		asl
+		tay
+		ldx ProcTr
+		clc
+		rts
+	double:
+		lda EnvPos, x
+		asl
+		tay
+		ldx ProcTr
+		sec
 		rts
 .endproc
 
@@ -2621,11 +2515,43 @@ sw_sweep_delay_table:
 		asl
 		asl
 		asl
-		ora Work + 2
+		ora Work + 2		;上位4bit=行 下位4bit=列（旧テーブルの添字と同じ）
 		tay
-		lda Vol_Tbl, y
-		sta Volume, x
-		rts
+		and #$0f
+		beq store			;列が0なら0
+		sta Work + 4
+		tya
+		lsr
+		lsr
+		lsr
+		lsr
+		sta Work + 5
+		lda #0				;行 * 列（最大225）
+		ldy #4
+	@vmul:
+		lsr Work + 4
+		bcc :+
+		clc
+		adc Work + 5
+	:	asl Work + 5
+		dey
+		bne @vmul
+		sta Work + 4
+		lsr					;積 / 15 = q + ((q + 積の下位4bit) >= 15)  q=積 / 16
+		lsr
+		lsr
+		lsr
+		sta Work + 5
+		lda Work + 4
+		and #$0f
+		clc
+		adc Work + 5
+		cmp #15
+		lda Work + 5
+		adc #0
+		bne store
+		lda #1				;0にはしない
+		bne store			;常に分岐
 	mult:
 		;Volume * (TrVolume + 1) / 16
 		ldy Work + 2		;TrVolume
@@ -2669,66 +2595,8 @@ sw_sweep_delay_table:
 
 ;音程エンベロープ
 .proc freqenv
-		lda FEnvAddr_L, x
-		sta Work
-		lda FEnvAddr_H, x
-		sta Work + 1
-		lda #0
-		sta Work + 9
-		lda Frags, x
-		and #FRAG_KEYON | FRAG_KEYOFF
-		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
-		lsr					;C=キーオン A=キーオフ
-		bne keyoff			;キーオフを優先
-		bcs keyon			;ここでは必ずキーオン
-	:
-		lda DrvFrags
-		and #DRV_DOUBLE
-		bne double
-		jmp count
-	double:
-		inc Work + 9
-		jmp get
-	keyon:
-		lda #1
-		sta FEnvPos, x		;キーオン位置に移動
-		clc
-		adc FEnvDelay, x	;ディレイを加算
-		sta FEnvCtr, x
-		jmp get
-	keyoff:
-		ldy #0
-		lda (Work), y
-		and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		bne get
-		ldy #1
-		lda (Work), y
-		sta FEnvPos, x		;キーオフ位置に移動
-		jmp get
-	count:
-		lda FEnvCtr, x
-		cmp #1
-		bne get				;カウンタが1なら位置移動してから値取得
-		inc FEnvPos, x		;エンベロープ位置移動
-		ldy #0				;キーオフ無効ならループ処理する
-		lda (Work), y
-		and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		beq :+
-		lda Frags, x		;キーオフ無効でない場合、キーオン中のみループ処理する
-		and #FRAG_IS_KEYON
-		beq get
-	:	lda FEnvPos, x
-		ldy #1
-		cmp (Work), y
-		bne get				;ヘッダ2番目（キーオフ位置）に達したら
-		ldy #0				;ヘッダ1番目（ループ位置）に戻る
-		lda (Work), y
-		and #%01111111		;最上位ビットを消す
-		sta FEnvPos, x
-	get:
-		lda FEnvPos, x
-		asl
-		tay
+		lda #ENV_FREQ
+		jsr env_step
 		lda (Work), y	;アドレスにあるデータを取得
 		eor #$ff
 		clc
@@ -2757,7 +2625,7 @@ sw_sweep_delay_table:
 		; Noise uses an absolute signed period offset, not a tonal frequency.
 		lda Work + 5
 		sta Freq_L, x
-		jmp frame
+		rts
 	:
 .ifdef VRC7
 		lda Device, x
@@ -2779,7 +2647,7 @@ sw_sweep_delay_table:
 		adc Work + 7
 		sta Freq_X, x
 .ifdef VRC7
-		jmp frame
+		rts
 
 	;VRC7はF-Number上位bitの次がBlockなので、単純な桁上がりでは
 	;F-Numberが0に戻る。加算後のF-Numberを256～511へ正規化する。
@@ -2843,13 +2711,13 @@ sw_sweep_delay_table:
 		sta Freq_H, x
 		lda #0
 		sta Freq_X, x
-		jmp frame
+		rts
 	@vrc7_min:
 		lda #0
 		sta Freq_L, x
 		sta Freq_H, x
 		sta Freq_X, x
-		jmp frame
+		rts
 	@vrc7_max:
 		lda #$ff
 		sta Freq_L, x
@@ -2858,81 +2726,16 @@ sw_sweep_delay_table:
 		lda #0
 		sta Freq_X, x
 .endif
-	frame:
-		lda Work + 9
-		bne end
-		lda FEnvCtr, x
-		cmp #2
-		bcc :+
-		dec FEnvCtr, x		;カウンタが2以上ならカウントダウンして終了
-		rts
-	:	cmp #0
-		beq end				;0ならそのまま終了
-		iny					;それ以外（つまり1）ならフレーム数取得
-		lda (Work), y
-		sta FEnvCtr, x
-	end:
 		rts
 .endproc
 
 
 ;ノートエンベロープ
 .proc noteenv
-		lda NEnvAddr_L, x
-		sta Work
-		lda NEnvAddr_H, x
-		sta Work + 1
-		lda Frags, x
-		and #FRAG_KEYON | FRAG_KEYOFF
-		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
-		lsr					;C=キーオン A=キーオフ
-		bne keyoff			;キーオフを優先
-		bcs keyon			;ここでは必ずキーオン
-	:
-		lda DrvFrags
-		and #DRV_DOUBLE
-		beq count
-		rts
-	keyon:
-		lda #1
-		sta NEnvPos, x		;キーオン位置に移動
-		clc
-		adc NEnvDelay, x	;ディレイを加算
-		sta NEnvCtr, x
-		jmp get
-	keyoff:
-		ldy #0
-		lda (Work), y
-		and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		bne get
-		ldy #1
-		lda (Work), y
-		sta NEnvPos, x		;キーオフ位置に移動
-		jmp get
-	count:
-		lda NEnvCtr, x
-		cmp #1
-		bne get				;カウンタが1なら位置移動してから値取得
-		inc NEnvPos, x		;エンベロープ位置移動
-		ldy #0				;キーオフ無効ならループ処理する
-		lda (Work), y
-		and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		beq :+
-		lda Frags, x		;キーオフ無効でない場合、キーオン中のみループ処理する
-		and #FRAG_IS_KEYON
-		beq get
-	:	lda NEnvPos, x
-		ldy #1
-		cmp (Work), y
-		bne get				;ヘッダ2番目（キーオフ位置）に達したら
-		ldy #0				;ヘッダ1番目（ループ位置）に戻る
-		lda (Work), y
-		and #%01111111		;最上位ビットを消す
-		sta NEnvPos, x
-	get:
-		lda NEnvPos, x
-		asl
-		sta Work + 6
+		lda #ENV_NOTE
+		jsr env_step
+		bcs end				;二重処理中は反映しない
+		sty Work + 6
 		lda Device, x
 		cmp #DEV_2A03_NOISE
 		beq @N
@@ -2947,8 +2750,7 @@ sw_sweep_delay_table:
 		sbc #DEV_SS5B_SQR1
 		tay
 		lda SS5BTone, y
-		beq @N2
-		jmp @N
+		bne @N
 	@N2:
 .endif
 		ldy Work + 6
@@ -2956,8 +2758,7 @@ sw_sweep_delay_table:
 		clc
 		adc RefNoteN, x		;ノートナンバーに加算
 		sta NoteN, x
-		ldy Work + 6
-		jmp frame
+		rts
 	@N:
 		ldy Work + 6
 		lda (Work), y	;アドレスにあるデータを取得
@@ -2967,18 +2768,6 @@ sw_sweep_delay_table:
 		clc
 		adc RefNoteN, x
 		sta NoteN, x
-	frame:
-		lda NEnvCtr, x
-		cmp #2
-		bcc :+
-		dec NEnvCtr, x		;カウンタが2以上ならカウントダウンして終了
-		rts
-	:	cmp #0
-		beq end				;0ならそのまま終了
-		ldy Work + 6
-		iny					;それ以外（つまり1）ならフレーム数取得
-		lda (Work), y
-		sta NEnvCtr, x
 	end:
 		rts
 .endproc
@@ -2986,76 +2775,14 @@ sw_sweep_delay_table:
 
 ;音色エンベロープ
 .proc toneenv
-		lda TEnvAddr_L, x
-		sta Work
-		lda TEnvAddr_H, x
-		sta Work + 1
-		lda Frags, x
-		and #FRAG_KEYON | FRAG_KEYOFF
-		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
-		lsr					;C=キーオン A=キーオフ
-		bne keyoff			;キーオフを優先
-		bcs keyon			;ここでは必ずキーオン
-	:
-		lda DrvFrags
-		and #DRV_DOUBLE
-		beq count
-		rts
-	keyon:
-		lda #1
-		sta TEnvPos, x		;キーオン位置に移動
-		clc
-		adc TEnvDelay, x	;ディレイを加算
-		sta TEnvCtr, x
-		jmp get
-	keyoff:
-		ldy #0
-		lda (Work), y
-		and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		bne get
-		ldy #1
-		lda (Work), y
-		sta TEnvPos, x		;キーオフ位置に移動
-		jmp get
-	count:
-		lda TEnvCtr, x
-		cmp #1
-		bne get				;カウンタが1なら位置移動してから値取得
-		inc TEnvPos, x		;エンベロープ位置移動
-		ldy #0				;キーオフ無効ならループ処理する
-		lda (Work), y
-		and #%10000000		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
-		beq :+
-		lda Frags, x		;キーオフ無効でない場合、キーオン中のみループ処理する
-		and #FRAG_IS_KEYON
-		beq get
-	:	lda TEnvPos, x
-		ldy #1
-		cmp (Work), y
-		bne get				;ヘッダ2番目（キーオフ位置）に達したら
-		ldy #0				;ヘッダ1番目（ループ位置）に戻る
-		lda (Work), y
-		and #%01111111		;最上位ビットを消す
-		sta TEnvPos, x
-	get:
-		lda TEnvPos, x
-		asl
-		tay
+		lda #ENV_TONE
+		jsr env_step
+		bcs end				;二重処理中は反映しない
 		lda (Work), y		;アドレスにあるデータを取得
 		eor Tone, x			;下位4bitに保存
 		and #$0f
 		eor Tone, x
 		sta Tone, x			;代入
-		lda TEnvCtr, x
-		cmp #2
-		bcc :+
-		dec TEnvCtr, x		;カウンタが2以上ならカウントダウンして終了
-		rts
-	:	cmp #0
-		beq end				;0ならそのまま終了
-		iny					;それ以外（つまり1）ならフレーム数取得
-		lda (Work), y
-		sta TEnvCtr, x
 	end:
 		rts
 .endproc
@@ -3069,8 +2796,7 @@ sw_sweep_delay_table:
 		sta PrevDev
 	start:
 		lda Device, x		;音源ごとにどのトラックが発音しているか調べる
-		cmp #$ff
-		beq next
+		bmi next
 		cmp PrevDev			;前の音源と違う場合テーブルに書き込む
 		beq vol
 	wtbl:
@@ -3089,31 +2815,22 @@ sw_sweep_delay_table:
 		jmp wtbl
 		
 	int_sqr1:
-		ldx #DEV_2A03_SQR1
-		lda ActTbl, x
-		cmp #$ff
-		beq int_sqr2
-		tax
+		ldx ActTbl + DEV_2A03_SQR1
+		bmi int_sqr2
 		ldy #0
 		jsr writesqr
 		jsr writereg_end
 
 	int_sqr2:
-		ldx #DEV_2A03_SQR2
-		lda ActTbl, x
-		cmp #$ff
-		beq int_tri
-		tax
+		ldx ActTbl + DEV_2A03_SQR2
+		bmi int_tri
 		ldy #4
 		jsr writesqr
 		jsr writereg_end
 
 	int_tri:
-		ldx #DEV_2A03_TRI
-		lda ActTbl, x
-		cmp #$ff
-		beq int_noise
-		tax
+		ldx ActTbl + DEV_2A03_TRI
+		bmi int_noise
 		lda Freq_L, x
 		sta $400a
 		lda Freq_H, x
@@ -3130,11 +2847,8 @@ sw_sweep_delay_table:
 		jsr writereg_end
 
 	int_noise:
-		ldx #DEV_2A03_NOISE
-		lda ActTbl, x
-		cmp #$ff
-		beq int_dpcm
-		tax
+		ldx ActTbl + DEV_2A03_NOISE
+		bmi int_dpcm
 		lda HEnvReg, x
 		and #%00010000		;ハードウェアエンベロープが有効なら以下を実行
 		bne @softenv
@@ -3180,11 +2894,8 @@ sw_sweep_delay_table:
 		jsr writereg_end
 
 	int_dpcm:
-		ldx #DEV_2A03_DPCM
-		lda ActTbl, x
-		cmp #$ff
-		beq ext
-		tax
+		ldx ActTbl + DEV_2A03_DPCM
+		bmi ext
 		lda Frags, x
 		and #FRAG_KEYON | FRAG_KEYOFF	;キーオンもキーオフもたっていなければ終了
 		beq @end
@@ -3213,31 +2924,22 @@ sw_sweep_delay_table:
 	ext:
 .ifdef VRC6
 	vrc6_sqr1:
-		ldx #DEV_VRC6_SQR1
-		lda ActTbl, x
-		cmp #$ff
-		beq vrc6_sqr2
-		tax
+		ldx ActTbl + DEV_VRC6_SQR1
+		bmi vrc6_sqr2
 		ldy #$90
 		jsr write_vrc6
 		jsr writereg_end
 
 	vrc6_sqr2:
-		ldx #DEV_VRC6_SQR2
-		lda ActTbl, x
-		cmp #$ff
-		beq vrc6_saw
-		tax
+		ldx ActTbl + DEV_VRC6_SQR2
+		bmi vrc6_saw
 		ldy #$a0
 		jsr write_vrc6
 		jsr writereg_end
 
 	vrc6_saw:
-		ldx #DEV_VRC6_SAW
-		lda ActTbl, x
-		cmp #$ff
-		beq vrc6_end
-		tax
+		ldx ActTbl + DEV_VRC6_SAW
+		bmi vrc6_end
 		ldy #$b0
 		jsr write_vrc6
 		jsr writereg_end
@@ -3249,8 +2951,7 @@ sw_sweep_delay_table:
 		ldx #DEV_VRC7_CH1
 	@L:
 		lda ActTbl, x
-		cmp #$ff
-		beq @next
+		bmi @next
 		stx Work + 6
 		txa
 		sec
@@ -3269,21 +2970,15 @@ sw_sweep_delay_table:
 
 .ifdef MMC5
 	mmc5_sqr1:
-		ldx #DEV_MMC5_SQR1
-		lda ActTbl, x
-		cmp #$ff
-		beq mmc5_sqr2
-		tax
+		ldx ActTbl + DEV_MMC5_SQR1
+		bmi mmc5_sqr2
 		ldy #0
 		jsr write_mmc5
 		jsr writereg_end
 
 	mmc5_sqr2:
-		ldx #DEV_MMC5_SQR2
-		lda ActTbl, x
-		cmp #$ff
-		beq mmc5_end
-		tax
+		ldx ActTbl + DEV_MMC5_SQR2
+		bmi mmc5_end
 		ldy #4
 		jsr write_mmc5
 		jsr writereg_end
@@ -3292,31 +2987,22 @@ sw_sweep_delay_table:
 
 .ifdef SS5B
 	ss5b_sqr1:
-		ldx #DEV_SS5B_SQR1
-		lda ActTbl, x
-		cmp #$ff
-		beq ss5b_sqr2
-		tax
+		ldx ActTbl + DEV_SS5B_SQR1
+		bmi ss5b_sqr2
 		ldy #0
 		jsr write_ss5b
 		jsr writereg_end
 
 	ss5b_sqr2:
-		ldx #DEV_SS5B_SQR2
-		lda ActTbl, x
-		cmp #$ff
-		beq ss5b_sqr3
-		tax
+		ldx ActTbl + DEV_SS5B_SQR2
+		bmi ss5b_sqr3
 		ldy #1
 		jsr write_ss5b
 		jsr writereg_end
 
 	ss5b_sqr3:
-		ldx #DEV_SS5B_SQR3
-		lda ActTbl, x
-		cmp #$ff
-		beq ss5b_end
-		tax
+		ldx ActTbl + DEV_SS5B_SQR3
+		bmi ss5b_end
 		ldy #2
 		jsr write_ss5b
 		jsr writereg_end
@@ -3333,8 +3019,7 @@ sw_sweep_delay_table:
 	@L:
 		stx Work + 6
 		lda ActTbl, x
-		cmp #$ff
-		beq @next
+		bmi @next
 		tax
 		lda Work + 6
 		sec
@@ -3354,11 +3039,8 @@ sw_sweep_delay_table:
 
 .ifdef FDS
 	fds:
-		ldx #DEV_FDS
-		lda ActTbl, x
-		cmp #$ff
-		beq fds_end
-		tax
+		ldx ActTbl + DEV_FDS
+		bmi fds_end
 		jsr write_fds
 		jsr writereg_end
 	fds_end:
@@ -3500,9 +3182,7 @@ sw_sweep_delay_table:
 		sty $9010
 		jsr wait_9010
 		sta $9030
-		jsr wait_9030
-		rts
-
+						;そのままwait_9030へ（42サイクル以上待つ）
 	wait_9030:
 		stx Work + 5
 		ldx #$08
@@ -3583,8 +3263,7 @@ sw_sweep_delay_table:
 	r5000:
 		sta $5000, y
 		lda Volume, x		;音量が0ならこれ以降は処理しない
-		bne next
-		jmp end
+		beq end
 	next:
 		lda Frags, x
 		and #FRAG_KEYON		;キーオンなら
@@ -3599,8 +3278,7 @@ sw_sweep_delay_table:
 		lda Freq_H, x
 		ldy Device, x
 		cmp PrevFreq_H, y
-		bne r5003
-		jmp end
+		beq end
 	r5003:
 		lda Freq_L, x
 		ldy Work
@@ -3915,6 +3593,17 @@ sw_sweep_delay_table:
 
 
 ;ポインタをa個進める
+;addptrN: aにNを入れてからaddptrへ進む
+;.byte $2c (BIT abs) で後続の lda #n を読み飛ばす。BITはフラグしか変えず、addptrはclcから始まるので影響しない
+addptr5:	lda #5
+		.byte $2c
+addptr4:	lda #4
+		.byte $2c
+addptr3:	lda #3
+		.byte $2c
+addptr1:	lda #1
+		.byte $2c
+addptr2:	lda #2
 .proc addptr
 		clc
 		adc Ptr_L, x
@@ -3957,23 +3646,6 @@ sw_sweep_delay_table:
 
 
 
-Vol_Tbl:
-	.byte $0, $0, $0, $0, $0, $0, $0, $0, $0, $0, $0, $0, $0, $0, $0, $0
-	.byte $0, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1
-	.byte $0, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $1, $2
- 	.byte $0, $1, $1, $1, $1, $1, $1, $1, $1, $1, $2, $2, $2, $2, $2, $3
- 	.byte $0, $1, $1, $1, $1, $1, $1, $1, $2, $2, $2, $2, $3, $3, $3, $4
- 	.byte $0, $1, $1, $1, $1, $1, $2, $2, $2, $3, $3, $3, $4, $4, $4, $5
- 	.byte $0, $1, $1, $1, $1, $2, $2, $2, $3, $3, $4, $4, $4, $5, $5, $6
- 	.byte $0, $1, $1, $1, $1, $2, $2, $3, $3, $4, $4, $5, $5, $6, $6, $7
- 	.byte $0, $1, $1, $1, $2, $2, $3, $3, $4, $4, $5, $5, $6, $6, $7, $8
- 	.byte $0, $1, $1, $1, $2, $3, $3, $4, $4, $5, $6, $6, $7, $7, $8, $9
- 	.byte $0, $1, $1, $2, $2, $3, $4, $4, $5, $6, $6, $7, $8, $8, $9, $a
- 	.byte $0, $1, $1, $2, $2, $3, $4, $5, $5, $6, $7, $8, $8, $9, $a, $b
- 	.byte $0, $1, $1, $2, $3, $4, $4, $5, $6, $7, $8, $8, $9, $a, $b, $c
- 	.byte $0, $1, $1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $a, $b, $c, $d
- 	.byte $0, $1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $a, $b, $c, $d, $e
- 	.byte $0, $1, $2, $3, $4, $5, $6, $7, $8, $9, $a, $b, $c, $d, $e, $f
 
 	;.byte	$00, $00, $00, $00, $00, $00, $00, $00
 	;.byte	$01, $11, $11, $11, $11, $11, $11, $11

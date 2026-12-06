@@ -440,30 +440,17 @@ duty_dirty_bits:
 	start:
 	;----------------ch1----------------
 	ch01:
-		ldx #DEV_2A03_SQR1
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_2A03_SQR1
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
 		lda #$ff
 		sta CH1KEY + 0
 		sta PAVolume + 0
-		lda #$b8
-		sta CH1VOL1 + 3
-		lda #$c0
-		sta CH1VOL2 + 3
-		lda #$c8
-		sta CH1VOL3 + 3
-		lda #$d0
-		sta CH1VOL4 + 3
 		lda #YPOS1
-		sta CH1VOL1 + 0
-		sta CH1VOL2 + 0
-		sta CH1VOL3 + 0
-		sta CH1VOL4 + 0
+		ldy #<(CH1VOL1 - DMA)
+		jsr init_vol_bar
 		ldy #0
 		jsr clear_note_text
 		jmp ch02
@@ -481,16 +468,8 @@ duty_dirty_bits:
 		asl
 		clc
 		adc #$b8
-		sta CH1VOL1 + 3		;音量バー隠しのスプライト位置1
-		clc
-		adc #8
-		sta CH1VOL2 + 3		;音量バー隠しのスプライト位置2
-		clc
-		adc #8
-		sta CH1VOL3 + 3		;音量バー隠しのスプライト位置3
-		clc
-		adc #8
-		sta CH1VOL4 + 3		;音量バー隠しのスプライト位置4
+		ldy #<(CH1VOL1 - DMA)
+		jsr set_vol_bar
 	;Duty
 	@duty:
 		lda Tone, x
@@ -499,11 +478,8 @@ duty_dirty_bits:
 
 	;----------------ch2----------------
 	ch02:
-		ldx #DEV_2A03_SQR2
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_2A03_SQR2
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -511,13 +487,8 @@ duty_dirty_bits:
 		sta CH2KEY + 0
 		sta PAVolume + 1
 		lda #$b8
-		sta CH2VOL1 + 3
-		lda #$c0
-		sta CH2VOL2 + 3
-		lda #$c8
-		sta CH2VOL3 + 3
-		lda #$d0
-		sta CH2VOL4 + 3
+		ldy #<(CH2VOL1 - DMA)
+		jsr set_vol_bar
 		ldy #1
 		jsr clear_note_text
 		jmp ch03
@@ -535,16 +506,8 @@ duty_dirty_bits:
 		asl
 		clc
 		adc #$b8
-		sta CH2VOL1 + 3		;音量バー隠しのスプライト位置1
-		clc
-		adc #8
-		sta CH2VOL2 + 3		;音量バー隠しのスプライト位置2
-		clc
-		adc #8
-		sta CH2VOL3 + 3		;音量バー隠しのスプライト位置3
-		clc
-		adc #8
-		sta CH2VOL4 + 3		;音量バー隠しのスプライト位置4
+		ldy #<(CH2VOL1 - DMA)
+		jsr set_vol_bar
 	;Duty
 	@duty:
 		lda Tone, x
@@ -553,11 +516,8 @@ duty_dirty_bits:
 
 	;----------------ch3----------------
 	ch03:
-		ldx #DEV_2A03_TRI
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_2A03_TRI
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -583,11 +543,8 @@ duty_dirty_bits:
 
 	;----------------ch4----------------
 	ch04:
-		ldx #DEV_2A03_NOISE
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_2A03_NOISE
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -595,13 +552,8 @@ duty_dirty_bits:
 		sta CH4KEY + 0
 		sta PAVolume + 2
 		lda #$b8
-		sta CH4VOL1 + 3
-		lda #$c0
-		sta CH4VOL2 + 3
-		lda #$c8
-		sta CH4VOL3 + 3
-		lda #$d0
-		sta CH4VOL4 + 3
+		ldy #<(CH4VOL1 - DMA)
+		jsr set_vol_bar
 		jmp ch05
 	;発音中の場合
 	@keyon:
@@ -619,16 +571,8 @@ duty_dirty_bits:
 		asl
 		clc
 		adc #$b8
-		sta CH4VOL1 + 3		;音量バー隠しのスプライト位置1
-		clc
-		adc #8
-		sta CH4VOL2 + 3		;音量バー隠しのスプライト位置2
-		clc
-		adc #8
-		sta CH4VOL3 + 3		;音量バー隠しのスプライト位置3
-		clc
-		adc #8
-		sta CH4VOL4 + 3		;音量バー隠しのスプライト位置4
+		ldy #<(CH4VOL1 - DMA)
+		jsr set_vol_bar
 	;音色
 	@tone:
 		lda Tone, x
@@ -643,9 +587,7 @@ duty_dirty_bits:
 	
 	;----------------ch5----------------
 	ch05:
-		ldx #DEV_2A03_DPCM
-		lda ActTbl, x
-		tax
+		ldx ActTbl + DEV_2A03_DPCM
 		lda $4015
 		and #%00010000					;DPCM再生bitを直接読む
 		bne @keyon
@@ -674,11 +616,8 @@ duty_dirty_bits:
 	exp:
 .ifdef VRC6
 	;---------------VRC6 ch1---------------
-		ldx #DEV_VRC6_SQR1
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_VRC6_SQR1
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -695,11 +634,8 @@ duty_dirty_bits:
 		sta ExpVolume
 	;--------------VRC6 ch2--------------
 	vrc6_02:
-		ldx #DEV_VRC6_SQR2
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_VRC6_SQR2
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -718,11 +654,8 @@ duty_dirty_bits:
 		sta ExpVolume
 		;--------------VRC6 saw--------------
 	vrc6_saw:
-		ldx #DEV_VRC6_SAW
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_VRC6_SAW
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -743,27 +676,16 @@ duty_dirty_bits:
 		lsr
 		clc
 		adc #$b8
-		sta EXPVOL1 + 3		;音量バー隠しのスプライト位置1
-		clc
-		adc #8
-		sta EXPVOL2 + 3		;音量バー隠しのスプライト位置2
-		clc
-		adc #8
-		sta EXPVOL3 + 3		;音量バー隠しのスプライト位置3
-		clc
-		adc #8
-		sta EXPVOL4 + 3		;音量バー隠しのスプライト位置4
+		ldy #<(EXPVOL1 - DMA)
+		jsr set_vol_bar
 		lda #0
 		sta ExpVolume
 .endif
 
 .ifdef MMC5
 	;---------------MMC5 ch1---------------
-		ldx #DEV_MMC5_SQR1
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_MMC5_SQR1
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -780,11 +702,8 @@ duty_dirty_bits:
 		sta ExpVolume
 	;--------------MMC5 ch2--------------
 	mmc5_02:
-		ldx #DEV_MMC5_SQR2
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_MMC5_SQR2
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -806,16 +725,8 @@ duty_dirty_bits:
 		lda ExpVolume
 		clc
 		adc #$b8
-		sta EXPVOL1 + 3		;音量バー隠しのスプライト位置1
-		clc
-		adc #8
-		sta EXPVOL2 + 3		;音量バー隠しのスプライト位置2
-		clc
-		adc #8
-		sta EXPVOL3 + 3		;音量バー隠しのスプライト位置3
-		clc
-		adc #8
-		sta EXPVOL4 + 3		;音量バー隠しのスプライト位置4
+		ldy #<(EXPVOL1 - DMA)
+		jsr set_vol_bar
 		lda #0
 		sta ExpVolume
 .endif
@@ -823,11 +734,8 @@ duty_dirty_bits:
 .ifdef SS5B
 	;---------------SS5B ch1---------------
 	ss5b_01:
-		ldx #DEV_SS5B_SQR1
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_SS5B_SQR1
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -843,11 +751,8 @@ duty_dirty_bits:
 
 	;---------------SS5B ch2---------------
 	ss5b_02:
-		ldx #DEV_SS5B_SQR2
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_SS5B_SQR2
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -865,11 +770,8 @@ duty_dirty_bits:
 
 	;---------------SS5B ch3---------------
 	ss5b_03:
-		ldx #DEV_SS5B_SQR3
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_SS5B_SQR3
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -891,16 +793,8 @@ duty_dirty_bits:
 		lsr
 		clc
 		adc #$b8
-		sta EXPVOL1 + 3
-		clc
-		adc #8
-		sta EXPVOL2 + 3
-		clc
-		adc #8
-		sta EXPVOL3 + 3
-		clc
-		adc #8
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr set_vol_bar
 		lda #0
 		sta ExpVolume
 .endif
@@ -920,8 +814,7 @@ duty_dirty_bits:
 		tax
 		lda ActTbl, x
 		tax
-		cmp #$ff
-		beq @vrc7_keyoff
+		bmi @vrc7_keyoff
 		lda Frags, x
 		and #FRAG_IS_KEYON
 		beq @vrc7_keyoff
@@ -950,16 +843,8 @@ duty_dirty_bits:
 		lsr
 		clc
 		adc #$b8
-		sta EXPVOL1 + 3
-		clc
-		adc #8
-		sta EXPVOL2 + 3
-		clc
-		adc #8
-		sta EXPVOL3 + 3
-		clc
-		adc #8
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr set_vol_bar
 		lda #0
 		sta ExpVolume
 .endif
@@ -971,178 +856,44 @@ duty_dirty_bits:
 		adc #1
 		and #3
 		sta DspN163Phase
-	n163_01:
-		ldx #DEV_N163_CH1
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
-	@keyoff:
-		lda #$ff
-		sta EXP1KEY + 0
-		jmp n163_02
-	@keyon:
-		jsr freq2note_n163
-		ldy #3
-		jsr draw_note
-		lda Volume, x
+	n163_ch:
+		lda #0
 		sta ExpVolume
-
-	;---------------N163 ch2---------------
-	n163_02:
-		ldx #DEV_N163_CH2
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		pha					;チャンネル番号はスタックに置く（DspWork + 8/9はfreq2note_n163が使う）
+	@loop:
+		pla
+		pha
+		tay
+		ldx ActTbl + DEV_N163_CH1, y
+		bmi @keyoff
 		lda Volume, x
-		bne @keyon
-	@keyoff:
-		lda #$ff
-		sta EXP2KEY + 0
-		jmp n163_03
-	@keyon:
+		beq @keyoff
 		jsr freq2note_n163
-		ldy #4
+		pla
+		pha
+		tay
+		lda n163_dsp_channel, y
+		tay
 		jsr draw_note
 		lda Volume, x
 		clc
 		adc ExpVolume
 		sta ExpVolume
-
-	;---------------N163 ch3---------------
-	n163_03:
-		ldx #DEV_N163_CH3
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
+		jmp @next
 	@keyoff:
-		lda #$ff
-		sta EXP3KEY + 0
-		jmp n163_04
-	@keyon:
-		jsr freq2note_n163
-		ldy #5
-		jsr draw_note
-		lda Volume, x
-		clc
-		adc ExpVolume
-		sta ExpVolume
-
-	;---------------N163 ch4---------------
-	n163_04:
-		ldx #DEV_N163_CH4
-		lda ActTbl, x
+		lda n163_dsp_channel, y
 		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
-	@keyoff:
+		ldy note_oam_offset, x
 		lda #$ff
-		sta EXP4KEY + 0
-		jmp n163_05
-	@keyon:
-		jsr freq2note_n163
-		ldy #7
-		jsr draw_note
-		lda Volume, x
+		sta CH1KEY + 0, y
+	@next:
+		pla
 		clc
-		adc ExpVolume
-		sta ExpVolume
-
-	;---------------N163 ch5---------------
-	n163_05:
-		ldx #DEV_N163_CH5
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
-	@keyoff:
-		lda #$ff
-		sta EXP5KEY + 0
-		jmp n163_06
-	@keyon:
-		jsr freq2note_n163
-		ldy #8
-		jsr draw_note
-		lda Volume, x
-		clc
-		adc ExpVolume
-		sta ExpVolume
-
-	;---------------N163 ch6---------------
-	n163_06:
-		ldx #DEV_N163_CH6
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
-	@keyoff:
-		lda #$ff
-		sta EXP6KEY + 0
-		jmp n163_07
-	@keyon:
-		jsr freq2note_n163
-		ldy #9
-		jsr draw_note
-		lda Volume, x
-		clc
-		adc ExpVolume
-		sta ExpVolume
-
-	;---------------N163 ch7---------------
-	n163_07:
-		ldx #DEV_N163_CH7
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
-	@keyoff:
-		lda #$ff
-		sta EXP7KEY + 0
-		jmp n163_08
-	@keyon:
-		jsr freq2note_n163
-		ldy #10
-		jsr draw_note
-		lda Volume, x
-		clc
-		adc ExpVolume
-		sta ExpVolume
-
-	;---------------N163 ch8---------------
-	n163_08:
-		ldx #DEV_N163_CH8
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
-		lda Volume, x
-		bne @keyon
-	@keyoff:
-		lda #$ff
-		sta EXP8KEY + 0
-		jmp n163_sum_volume
-	@keyon:
-		jsr freq2note_n163
-		ldy #11
-		jsr draw_note
-		lda Volume, x
-		clc
-		adc ExpVolume
-		sta ExpVolume
+		adc #1
+		pha
+		cmp #8
+		bcc @loop
+		pla
 
 	;---------------N163 Volume---------------
 	n163_sum_volume:
@@ -1157,27 +908,16 @@ duty_dirty_bits:
 	@write_volume:
 		clc
 		adc #$b8
-		sta EXPVOL1 + 3
-		clc
-		adc #8
-		sta EXPVOL2 + 3
-		clc
-		adc #8
-		sta EXPVOL3 + 3
-		clc
-		adc #8
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr set_vol_bar
 		lda #0
 		sta ExpVolume
 .endif
 
 .ifdef FDS
 	;---------------FDS---------------
-		ldx #DEV_FDS
-		lda ActTbl, x
-		tax
-		cmp #$ff
-		beq @keyoff
+		ldx ActTbl + DEV_FDS
+		bmi @keyoff
 		lda Volume, x
 		bne @keyon
 	@keyoff:
@@ -1199,16 +939,8 @@ duty_dirty_bits:
 	@sum_volume:
 		clc
 		adc #$b8
-		sta EXPVOL1 + 3		;音量バー隠しのスプライト位置1
-		clc
-		adc #8
-		sta EXPVOL2 + 3		;音量バー隠しのスプライト位置2
-		clc
-		adc #8
-		sta EXPVOL3 + 3		;音量バー隠しのスプライト位置3
-		clc
-		adc #8
-		sta EXPVOL4 + 3		;音量バー隠しのスプライト位置4
+		ldy #<(EXPVOL1 - DMA)
+		jsr set_vol_bar
 .endif
 
 	cpu:
@@ -1217,32 +949,12 @@ duty_dirty_bits:
 		;残りCPU時間
 		;上位バイト
 		lda CpuFrameH
-		lsr
-		lsr
-		lsr
-		lsr
-		tax
-		lda HexDigits, x
-		sta CpuH2
-		lda #%00001111
-		and CpuFrameH
-		tax
-		lda HexDigits, x
-		sta CpuH1
+		ldx #CpuH1 - CpuL1
+		jsr hex_text
 		;下位バイト
 		lda CpuFrameL
-		lsr
-		lsr
-		lsr
-		lsr
-		tax
-		lda HexDigits, x
-		sta CpuL2
-		lda #%00001111
-		and CpuFrameL
-		tax
-		lda HexDigits, x
-		sta CpuL1
+		ldx #0
+		jsr hex_text
 		;下位バイトバー位置
 		lda CpuFrameH
 		cmp #$10
@@ -1272,6 +984,54 @@ duty_dirty_bits:
 		lda #YPOS_CPU
 		sta CPUREM + 0
 	end:
+		rts
+.endproc
+
+
+; Aを16進2桁にしてCpuL1 + x（下位桁）とCpuL2 + x（上位桁）に書く
+.proc hex_text
+		pha
+		and #$0f
+		tay
+		lda HexDigits, y
+		sta CpuL1, x
+		pla
+		lsr
+		lsr
+		lsr
+		lsr
+		tay
+		lda HexDigits, y
+		sta CpuL2, x
+		rts
+.endproc
+
+; 音量バー隠しスプライト4個を初期化する。A=Y座標 Y=1個目のDMA内オフセット
+.proc init_vol_bar
+		sta DMA + 0, y
+		sta DMA + 4, y
+		sta DMA + 8, y
+		sta DMA + 12, y
+		lda #$02
+		sta DMA + 1, y
+		sta DMA + 5, y
+		sta DMA + 9, y
+		sta DMA + 13, y
+		lda #$b8
+.endproc
+		; そのままset_vol_barへ
+; 音量バー隠しスプライト4個のX座標をAから8ずつずらして書く。Y=1個目のDMA内オフセット
+.proc set_vol_bar
+		sta DMA + 3, y
+		clc
+		adc #8
+		sta DMA + 7, y
+		clc
+		adc #8
+		sta DMA + 11, y
+		clc
+		adc #8
+		sta DMA + 15, y
 		rts
 .endproc
 
@@ -1389,6 +1149,10 @@ note_octave_shift:
 	.byte	0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0
 note_palette:
 	.byte	0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0
+.ifdef N163
+n163_dsp_channel:
+	.byte	3, 4, 5, 7, 8, 9, 10, 11
+.endif
 .ifdef VRC7
 vrc7_dsp_channel:
 	.byte	3, 4, 5, 7, 8, 9
@@ -1612,7 +1376,6 @@ vrc7_dsp_channel:
 		sta DspDirty
 		sta DspDirty + 1
 		; Align OAM before the NMI handler transfers sprites.
-		lda #0
 		sta $2003
 		rts
 .endproc
@@ -1788,10 +1551,6 @@ init_attributes:
 		sta PDpcmAddr + 1
 		sta PDpcmAddr + 2
 		sta PDpcmAddr + 3
-		ldx #2
-	:	sta POctave, x
-		dex
-		bpl :-
 		;描画停止
 		lda #$00
 		sta $2000
@@ -1801,7 +1560,6 @@ init_attributes:
 		lda #$00
 		sta $2003
 		;スプライトDMAの初期化
-		lda #$00
 		ldx #$00
 	init:
 		sta DMA, x
@@ -1850,72 +1608,21 @@ init_attributes:
 
 		;ch1
 		lda #YPOS1
-		sta CH1VOL1 + 0
-		sta CH1VOL2 + 0
-		sta CH1VOL3 + 0
-		sta CH1VOL4 + 0
-		
-		lda #$02
-		sta CH1VOL1 + 1
-		sta CH1VOL2 + 1
-		sta CH1VOL3 + 1
-		sta CH1VOL4 + 1
-		
-		lda #$b8
-		sta CH1VOL1 + 3
-		lda #$c0
-		sta CH1VOL2 + 3
-		lda #$c8
-		sta CH1VOL3 + 3
-		lda #$d0
-		sta CH1VOL4 + 3
+		ldy #<(CH1VOL1 - DMA)
+		jsr init_vol_bar
 		
 		;ch2
 		lda #YPOS2
-		sta CH2VOL1 + 0
-		sta CH2VOL2 + 0
-		sta CH2VOL3 + 0
-		sta CH2VOL4 + 0
-		
-		lda #$02
-		sta CH2VOL1 + 1
-		sta CH2VOL2 + 1
-		sta CH2VOL3 + 1
-		sta CH2VOL4 + 1
-		
-		lda #$b8
-		sta CH2VOL1 + 3
-		lda #$c0
-		sta CH2VOL2 + 3
-		lda #$c8
-		sta CH2VOL3 + 3
-		lda #$d0
-		sta CH2VOL4 + 3
+		ldy #<(CH2VOL1 - DMA)
+		jsr init_vol_bar
 		
 		;ch3
 		;ch4
-		lda #YPOS4
-		sta CH4VOL1 + 0
-		sta CH4VOL2 + 0
-		sta CH4VOL3 + 0
-		sta CH4VOL4 + 0
-		
 		lda #$5f
 		sta CH4KEY + 1
-		lda #$02
-		sta CH4VOL1 + 1
-		sta CH4VOL2 + 1
-		sta CH4VOL3 + 1
-		sta CH4VOL4 + 1
-		
-		lda #$b8
-		sta CH4VOL1 + 3
-		lda #$c0
-		sta CH4VOL2 + 3
-		lda #$c8
-		sta CH4VOL3 + 3
-		lda #$d0
-		sta CH4VOL4 + 3
+		lda #YPOS4
+		ldy #<(CH4VOL1 - DMA)
+		jsr init_vol_bar
 		
 		;ch5
 		lda #$5f
@@ -1933,23 +1640,8 @@ init_attributes:
 		sta EXP2KEY + 0
 		sta EXP3KEY + 0
 		lda #YPOS_EXP
-		sta EXPVOL1 + 0
-		sta EXPVOL2 + 0
-		sta EXPVOL3 + 0
-		sta EXPVOL4 + 0
-		lda #$02
-		sta EXPVOL1 + 1
-		sta EXPVOL2 + 1
-		sta EXPVOL3 + 1
-		sta EXPVOL4 + 1
-		lda #$b8
-		sta EXPVOL1 + 3
-		lda #$c0
-		sta EXPVOL2 + 3
-		lda #$c8
-		sta EXPVOL3 + 3
-		lda #$d0
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr init_vol_bar
 		lda #%00000001
 		sta EXP3KEY + 2
 .endif
@@ -1963,23 +1655,8 @@ init_attributes:
 		sta EXP5KEY + 0
 		sta EXP6KEY + 0
 		lda #YPOS_EXP
-		sta EXPVOL1 + 0
-		sta EXPVOL2 + 0
-		sta EXPVOL3 + 0
-		sta EXPVOL4 + 0
-		lda #$02
-		sta EXPVOL1 + 1
-		sta EXPVOL2 + 1
-		sta EXPVOL3 + 1
-		sta EXPVOL4 + 1
-		lda #$b8
-		sta EXPVOL1 + 3
-		lda #$c0
-		sta EXPVOL2 + 3
-		lda #$c8
-		sta EXPVOL3 + 3
-		lda #$d0
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr init_vol_bar
 .endif
 
 .ifdef MMC5
@@ -1987,23 +1664,8 @@ init_attributes:
 		sta EXP1KEY + 0
 		sta EXP2KEY + 0
 		lda #YPOS_EXP
-		sta EXPVOL1 + 0
-		sta EXPVOL2 + 0
-		sta EXPVOL3 + 0
-		sta EXPVOL4 + 0
-		lda #$02
-		sta EXPVOL1 + 1
-		sta EXPVOL2 + 1
-		sta EXPVOL3 + 1
-		sta EXPVOL4 + 1
-		lda #$b8
-		sta EXPVOL1 + 3
-		lda #$c0
-		sta EXPVOL2 + 3
-		lda #$c8
-		sta EXPVOL3 + 3
-		lda #$d0
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr init_vol_bar
 .endif
 
 .ifdef SS5B
@@ -2012,51 +1674,16 @@ init_attributes:
 		sta EXP2KEY + 0
 		sta EXP3KEY + 0
 		lda #YPOS_EXP
-		sta EXPVOL1 + 0
-		sta EXPVOL2 + 0
-		sta EXPVOL3 + 0
-		sta EXPVOL4 + 0
-		lda #$02
-		sta EXPVOL1 + 1
-		sta EXPVOL2 + 1
-		sta EXPVOL3 + 1
-		sta EXPVOL4 + 1
-		lda #$b8
-		sta EXPVOL1 + 3
-		lda #$c0
-		sta EXPVOL2 + 3
-		lda #$c8
-		sta EXPVOL3 + 3
-		lda #$d0
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr init_vol_bar
 .endif
 
 .ifdef FDS
 		lda #$ff
 		sta EXP1KEY + 0
-		lda #$02
-		sta PExpOctHead
-		sta PExpOctave
-		sta PExpNote
-		sta PExpSharp
 		lda #YPOS_EXP
-		sta EXPVOL1 + 0
-		sta EXPVOL2 + 0
-		sta EXPVOL3 + 0
-		sta EXPVOL4 + 0
-		lda #$02
-		sta EXPVOL1 + 1
-		sta EXPVOL2 + 1
-		sta EXPVOL3 + 1
-		sta EXPVOL4 + 1
-		lda #$b8
-		sta EXPVOL1 + 3
-		lda #$c0
-		sta EXPVOL2 + 3
-		lda #$c8
-		sta EXPVOL3 + 3
-		lda #$d0
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr init_vol_bar
 .endif
 
 .ifdef N163
@@ -2070,23 +1697,8 @@ init_attributes:
 		sta EXP7KEY + 0
 		sta EXP8KEY + 0
 		lda #YPOS_EXP
-		sta EXPVOL1 + 0
-		sta EXPVOL2 + 0
-		sta EXPVOL3 + 0
-		sta EXPVOL4 + 0
-		lda #$02
-		sta EXPVOL1 + 1
-		sta EXPVOL2 + 1
-		sta EXPVOL3 + 1
-		sta EXPVOL4 + 1
-		lda #$b8
-		sta EXPVOL1 + 3
-		lda #$c0
-		sta EXPVOL2 + 3
-		lda #$c8
-		sta EXPVOL3 + 3
-		lda #$d0
-		sta EXPVOL4 + 3
+		ldy #<(EXPVOL1 - DMA)
+		jsr init_vol_bar
 .endif
 		
 		;BG書き換えの変数初期化
@@ -2094,29 +1706,11 @@ init_attributes:
 		sta PVolume + 0
 		sta PVolume + 1
 		
-		lda #$02
-		sta POctHead + 0
-		sta POctHead + 1
-		sta POctHead + 2
-		
-		sta POctave + 0
-		sta POctave + 1
-		sta POctave + 2
-
-		
-		sta PToneL + 0
-		sta PToneL + 1
-		sta PToneR + 0
-		sta PToneR + 1
-		sta PTone4
-		
-		sta PNote + 0
-		sta PNote + 1
-		sta PNote + 2
-		
-		sta PSharp + 0
-		sta PSharp + 1
-		sta PSharp + 2
+		lda #$02			;POctHead～PTone4は連続している
+		ldx #PTone4 - POctHead
+	:	sta POctHead, x
+		dex
+		bpl :-
 		
 		lda #$00
 		sta DropCtr
@@ -2130,10 +1724,8 @@ init_attributes:
 		;スクロール値の設定
 		lda #$00
 		sta $2005
-		lda #$00
 		sta $2005
 		;描画開始（NMIは再生初期化完了後に有効化）
-		lda #$00
 		sta $2000
 		lda #$1e
 		sta $2001
