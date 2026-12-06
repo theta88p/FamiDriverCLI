@@ -59,8 +59,8 @@ start:
 	sta $8000  ; CPU $8000-$9FFF = PRG bank 0 until the first song selects bank 2
 	lda #$00
 	sta $8010  ; CPU $A000-$BFFF = PRG bank 0 (DSP display code)
-	lda #$1e
-	sta $9000  ; CPU $C000-$DFFF = DPCM bank 30
+	lda #$3e
+	sta $9000  ; CPU $C000-$DFFF = second-last PRG bank (DPCM): 62 in 512KB, mirrors to 30 in 256KB
 	lda #$00
 	sta $a000  ; CHR $0000-$03FF = bank 0
 	lda #$01

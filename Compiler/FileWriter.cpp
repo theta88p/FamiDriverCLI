@@ -785,13 +785,19 @@ void FileWriter::createNes()
 
         if (vrc7Banked)
         {
-            const int musicSlotCount = 28;
+            // VRC7 selects 8KB PRG banks with 6 bits, so PRG ROM can be up to 512KB.
+            // Use 256KB when the music fits; the driver maps DPCM from bank 62, which mirrors to 30 there.
+            // Layout: DSP code, reserved bank, music slots, DPCM bank, fixed bank.
+            const int maxPrgBankCount = 64;
+            const int prgBankCount = (nextAdditionalBank + 2 <= 32) ? 32 : maxPrgBankCount;
+            const int musicSlotCount = prgBankCount - firstMusicBank - 2;
             if (nextAdditionalBank > firstMusicBank + musicSlotCount)
             {
                 std::cerr << "DSP PRG bank count has reached mapper maximum." << std::endl;
+                std::cerr << "Music banks : " << nextAdditionalBank - firstMusicBank << ", Max : " << musicSlotCount << std::endl;
                 exit(1);
             }
-            neshead[0x04] = 0x10;
+            neshead[0x04] = prgBankCount / 2;
             for (const auto& h : neshead)
             {
                 ofs.write(&h, sizeof(char));
