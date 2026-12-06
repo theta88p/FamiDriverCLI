@@ -2515,43 +2515,19 @@ sw_sweep_delay_table:
 		asl
 		asl
 		asl
-		ora Work + 2		;上位4bit=行 下位4bit=列（旧テーブルの添字と同じ）
+		ora Work + 2		;上位4bit=音量 下位4bit=トラック音量（16以上なら上位に混ざる）
+		lsr					;C=添字の最下位bit（1バイトに2値を詰めている）
 		tay
-		and #$0f
-		beq store			;列が0なら0
-		sta Work + 4
-		tya
+		lda Vol_Tbl - 8, y	;音量0の行（8バイト分）は使わないので詰めている
+		bcs @hi
+		and #$0f			;偶数は下位4bit
+		bpl store			;常に分岐
+	@hi:
+		lsr					;奇数は上位4bit
 		lsr
 		lsr
 		lsr
-		lsr
-		sta Work + 5
-		lda #0				;行 * 列（最大225）
-		ldy #4
-	@vmul:
-		lsr Work + 4
-		bcc :+
-		clc
-		adc Work + 5
-	:	asl Work + 5
-		dey
-		bne @vmul
-		sta Work + 4
-		lsr					;積 / 15 = q + ((q + 積の下位4bit) >= 15)  q=積 / 16
-		lsr
-		lsr
-		lsr
-		sta Work + 5
-		lda Work + 4
-		and #$0f
-		clc
-		adc Work + 5
-		cmp #15
-		lda Work + 5
-		adc #0
-		bne store
-		lda #1				;0にはしない
-		bne store			;常に分岐
+		bpl store			;常に分岐
 	mult:
 		;Volume * (TrVolume + 1) / 16
 		ldy Work + 2		;TrVolume
@@ -2591,6 +2567,25 @@ sw_sweep_delay_table:
 	end:
 		rts
 .endproc
+
+;音量 * トラック音量 / 15（0にはしない）。添字は (音量 << 4) | トラック音量 で、
+;偶数番目を下位4bit、奇数番目を上位4bitに詰めている。音量0の行は省略。
+Vol_Tbl:
+	.byte $10, $11, $11, $11, $11, $11, $11, $11	;音量1
+	.byte $10, $11, $11, $11, $11, $11, $11, $21	;音量2
+	.byte $10, $11, $11, $11, $11, $22, $22, $32	;音量3
+	.byte $10, $11, $11, $11, $22, $22, $33, $43	;音量4
+	.byte $10, $11, $11, $22, $32, $33, $44, $54	;音量5
+	.byte $10, $11, $21, $22, $33, $44, $54, $65	;音量6
+	.byte $10, $11, $21, $32, $43, $54, $65, $76	;音量7
+	.byte $10, $11, $22, $33, $44, $55, $66, $87	;音量8
+	.byte $10, $11, $32, $43, $54, $66, $77, $98	;音量9
+	.byte $10, $21, $32, $44, $65, $76, $88, $a9	;音量10
+	.byte $10, $21, $32, $54, $65, $87, $98, $ba	;音量11
+	.byte $10, $21, $43, $54, $76, $88, $a9, $cb	;音量12
+	.byte $10, $21, $43, $65, $76, $98, $ba, $dc	;音量13
+	.byte $10, $21, $43, $65, $87, $a9, $cb, $ed	;音量14
+	.byte $10, $32, $54, $76, $98, $ba, $dc, $fe	;音量15
 
 
 ;音程エンベロープ
