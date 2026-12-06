@@ -25,6 +25,8 @@
 
 .include	"drv.inc"
 
+.assert FRAG_KEYON = %00000001 .and FRAG_KEYOFF = %00000010, error, "lsr-based key checks need KEYON=bit0 and KEYOFF=bit1"
+
 TEMPO_DENOMINATOR = 14400
 
 ;-----------------------------------------------------------------------
@@ -796,11 +798,12 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	seq:
 		jsr loadseq
 		lda Frags, x
+		and #FRAG_LOAD | FRAG_END
+		beq @note
 		and #FRAG_LOAD		;ロードフラグが立っていれば続けてロード
 		bne seq
-		lda Frags, x
-		and #FRAG_END
-		bne envelope			;終了フラグが立っていたらエンベロープ処理へ
+		beq envelope			;終了フラグが立っていたらエンベロープ処理へ
+	@note:
 		jsr procnote
 	envelope:
 		jsr process_envelope
@@ -867,13 +870,11 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	def_note:
 		sta NoteN, x
 		lda Frags, x
-		and #FRAG_KEYON_DIS
+		and #FRAG_KEYON_DIS	;キーオン無効ならA=FRAG_KEYON_DIS（元から立っているのでoraしても変わらない）
 		bne @N
-		lda Frags, x
-		ora #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
-		sta Frags, x
+		lda #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
 	@N:
-		lda Frags, x
+		ora Frags, x
 		and #FRAG_LOAD_CLR		;ロードフラグを降ろす
 		sta Frags, x
 		lda EnvFrags, x
@@ -889,13 +890,11 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sbc #$80
 		sta NoteN, x
 		lda Frags, x
-		and #FRAG_KEYON_DIS
+		and #FRAG_KEYON_DIS	;キーオン無効ならA=FRAG_KEYON_DIS（元から立っているのでoraしても変わらない）
 		bne @N
-		lda Frags, x
-		ora #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
-		sta Frags, x
+		lda #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
 	@N:
-		lda Frags, x
+		ora Frags, x
 		and #FRAG_LOAD_CLR		;ロードフラグを降ろす
 		sta Frags, x
 		lda EnvFrags, x
@@ -909,13 +908,11 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 
 	def_rest:			;音長なし休符
 		lda Frags, x
-		and #FRAG_IS_KEYON		;キーオン中でなければキーオフはしない
+		and #FRAG_IS_KEYON		;キーオン中でなければキーオフはしない（A=0のままoraする）
 		beq	@N
-		lda Frags, x
-		ora #FRAG_KEYOFF		;キーオフフラグを立てる
-		sta Frags, x
+		lda #FRAG_KEYOFF		;キーオフフラグを立てる
 	@N:
-		lda Frags, x
+		ora Frags, x
 		and #FRAG_IS_KEYON_CLR & FRAG_LOAD_CLR	;キーオン中フラグとロードフラグを降ろす
 		sta Frags, x
 		lda DefLen, x
@@ -1300,13 +1297,11 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		
 	len_rest:				;音長あり休符
 		lda Frags, x
-		and #FRAG_IS_KEYON		;キーオン中でなければキーオフはしない
+		and #FRAG_IS_KEYON		;キーオン中でなければキーオフはしない（A=0のままoraする）
 		beq	@N
-		lda Frags, x
-		ora #FRAG_KEYOFF		;キーオフフラグを立てる
-		sta Frags, x
+		lda #FRAG_KEYOFF		;キーオフフラグを立てる
 	@N:
-		lda Frags, x
+		ora Frags, x
 		and #FRAG_IS_KEYON_CLR & FRAG_LOAD_CLR	;キーオン中フラグとロードフラグを降ろす
 		sta Frags, x
 		ldy #1
@@ -2537,11 +2532,12 @@ sw_sweep_delay_table:
 		lda #0
 		sta Work + 9
 		lda Frags, x
-		and #FRAG_KEYOFF
-		bne keyoff
-		lda Frags, x
-		and #FRAG_KEYON
-		bne keyon
+		and #FRAG_KEYON | FRAG_KEYOFF
+		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
+		lsr					;C=キーオン A=キーオフ
+		bne keyoff			;キーオフを優先
+		bcs keyon			;ここでは必ずキーオン
+	:
 		lda DrvFrags
 		and #DRV_DOUBLE
 		bne double
@@ -2675,11 +2671,12 @@ sw_sweep_delay_table:
 		lda #0
 		sta Work + 9
 		lda Frags, x
-		and #FRAG_KEYOFF
-		bne keyoff
-		lda Frags, x
-		and #FRAG_KEYON
-		bne keyon
+		and #FRAG_KEYON | FRAG_KEYOFF
+		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
+		lsr					;C=キーオン A=キーオフ
+		bne keyoff			;キーオフを優先
+		bcs keyon			;ここでは必ずキーオン
+	:
 		lda DrvFrags
 		and #DRV_DOUBLE
 		bne double
@@ -2881,11 +2878,12 @@ sw_sweep_delay_table:
 		lda NEnvAddr_H, x
 		sta Work + 1
 		lda Frags, x
-		and #FRAG_KEYOFF
-		bne keyoff
-		lda Frags, x
-		and #FRAG_KEYON
-		bne keyon
+		and #FRAG_KEYON | FRAG_KEYOFF
+		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
+		lsr					;C=キーオン A=キーオフ
+		bne keyoff			;キーオフを優先
+		bcs keyon			;ここでは必ずキーオン
+	:
 		lda DrvFrags
 		and #DRV_DOUBLE
 		beq count
@@ -2988,11 +2986,12 @@ sw_sweep_delay_table:
 		lda TEnvAddr_H, x
 		sta Work + 1
 		lda Frags, x
-		and #FRAG_KEYOFF
-		bne keyoff
-		lda Frags, x
-		and #FRAG_KEYON
-		bne keyon
+		and #FRAG_KEYON | FRAG_KEYOFF
+		beq :+				;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
+		lsr					;C=キーオン A=キーオフ
+		bne keyoff			;キーオフを優先
+		bcs keyon			;ここでは必ずキーオン
+	:
 		lda DrvFrags
 		and #DRV_DOUBLE
 		beq count
@@ -3135,11 +3134,10 @@ sw_sweep_delay_table:
 		and #%00010000		;ハードウェアエンベロープが有効なら以下を実行
 		bne @softenv
 		lda Frags, x
-		and #FRAG_KEYOFF
+		and #FRAG_KEYON | FRAG_KEYOFF
+		lsr					;C=キーオン A=キーオフ
 		bne @softenv
-		lda Frags, x
-		and #FRAG_KEYON
-		beq @r400e
+		bcc @r400e
 		lda #%00001000
 		sta $400f
 		lda HEnvReg, x
@@ -3185,7 +3183,6 @@ sw_sweep_delay_table:
 		lda Frags, x
 		and #FRAG_KEYON | FRAG_KEYOFF	;キーオンもキーオフもたっていなければ終了
 		beq @end
-		lda Frags, x
 		and #FRAG_KEYOFF	;キーオフが立っていたら再生終了
 		beq @play
 		lda #%00001111
@@ -3390,11 +3387,10 @@ sw_sweep_delay_table:
 		bne softenv
 		;ハードウェアエンベロープ処理
 		lda Frags, x
-		and #FRAG_KEYOFF
+		and #FRAG_KEYON | FRAG_KEYOFF
+		lsr					;C=キーオン A=キーオフ
 		bne hweoff
-		lda Frags, x
-		and #FRAG_KEYON
-		beq hws
+		bcc hws
 		lda Work
 		ora HEnvReg, x
 		sta $4000, y
@@ -3834,11 +3830,10 @@ sw_sweep_delay_table:
 		and #%10000000		;ハードウェアエンベロープが有効なら以下を実行
 		bne softenv
 		lda Frags, x
-		and #FRAG_KEYOFF
+		and #FRAG_KEYON | FRAG_KEYOFF
+		lsr					;C=キーオン A=キーオフ
 		bne hweoff
-		lda Frags, x
-		and #FRAG_KEYON
-		beq freq
+		bcc freq
 		lda Volume, x
 		ora #%10000000
 		sta $4080
