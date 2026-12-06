@@ -2393,7 +2393,7 @@ sw_sweep_delay_table:
 
 ;音量エンベロープ
 .proc volenv
-		lda #ENV_VOL
+		ldy Frags, x		;ENV_VOL=0なので添字はトラック番号そのまま
 		jsr env_step
 		lda (Work), y		;アドレスにあるデータを取得（音量）
 		sta Volume, x
@@ -2402,22 +2402,16 @@ sw_sweep_delay_table:
 
 
 ;エンベロープの位置とカウンタを進める（4種類共通）
-;入力: x=トラック番号 a=エンベロープ配列の種別オフセット
+;入力: x=トラック番号 + 種別オフセット y=トラックのFrags ProcTr=トラック番号
 ;出力: x=トラック番号 Work=エンベロープのアドレス y=現在値の位置
 ;      C=1なら二重処理中（値は取得するがカウントしない。ノート・音色は値も反映しない）
+.assert (MAX_TRACK & (MAX_TRACK - 1)) = 0, error, "envelope indexes are built with ora: MAX_TRACK must be a power of two"
 .proc env_step
-		sta Work + 2
-		lda Frags, x
-		sta Work + 8
-		txa
-		clc
-		adc Work + 2
-		tax					;x=エンベロープ配列の添字
 		lda EnvAddr_L, x
 		sta Work
 		lda EnvAddr_H, x
 		sta Work + 1
-		lda Work + 8
+		tya
 		and #FRAG_KEYON | FRAG_KEYOFF
 		beq count			;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
 		lsr					;C=キーオン A=キーオフ
@@ -2451,7 +2445,11 @@ sw_sweep_delay_table:
 		bne double
 		lda EnvCtr, x
 		cmp #1
-		bne frame			;カウンタが1なら位置移動してから値取得
+		beq @step			;カウンタが1なら位置移動してから値取得
+		bcc get				;0ならそのまま
+		dec EnvCtr, x		;2以上ならカウントダウン（結果は1以上）
+		bne get				;常に分岐
+	@step:
 		inc EnvPos, x		;エンベロープ位置移動
 		cpx #MAX_TRACK
 		bcc @keyon_only		;音量エンベロープはキーオン中のみループ処理する
@@ -2459,7 +2457,8 @@ sw_sweep_delay_table:
 		lda (Work), y
 		bpl loop			;最上位ビットが立っていなければループ処理する
 	@keyon_only:
-		lda Work + 8		;キーオン中のみループ処理する
+		ldy ProcTr			;キーオン中のみループ処理する
+		lda Frags, y
 		and #FRAG_IS_KEYON
 		beq frame
 	loop:
@@ -2590,7 +2589,10 @@ Vol_Tbl:
 
 ;音程エンベロープ
 .proc freqenv
-		lda #ENV_FREQ
+		ldy Frags, x
+		txa
+		ora #ENV_FREQ			;トラック番号 + 種別オフセット
+		tax
 		jsr env_step
 		lda (Work), y	;アドレスにあるデータを取得
 		eor #$ff
@@ -2727,7 +2729,10 @@ Vol_Tbl:
 
 ;ノートエンベロープ
 .proc noteenv
-		lda #ENV_NOTE
+		ldy Frags, x
+		txa
+		ora #ENV_NOTE			;トラック番号 + 種別オフセット
+		tax
 		jsr env_step
 		bcs end				;二重処理中は反映しない
 		sty Work + 6
@@ -2770,7 +2775,10 @@ Vol_Tbl:
 
 ;音色エンベロープ
 .proc toneenv
-		lda #ENV_TONE
+		ldy Frags, x
+		txa
+		ora #ENV_TONE			;トラック番号 + 種別オフセット
+		tax
 		jsr env_step
 		bcs end				;二重処理中は反映しない
 		lda (Work), y		;アドレスにあるデータを取得
