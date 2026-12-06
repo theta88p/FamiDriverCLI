@@ -2,7 +2,8 @@
 	.export		_main
 	.export		_init
 	.export		_play
-	
+	.export		bgm_00
+
 	.import		drv_init
 	.import		drv_sndreq
 	.import		drv_main

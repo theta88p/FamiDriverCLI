@@ -1160,14 +1160,13 @@ void FileWriter::createNes()
 
 void FileWriter::createNsf()
 {
-    std::ifstream ifs;
     std::wstring dir;
     Utils::GetModuleDir(dir);
-    std::wstring drv = dir;
+    const int fixeddrvaddr = 0x8000;
     const int fixeddrvsize = 0x2000;
+    const int musicbankaddr = fixeddrvaddr + fixeddrvsize;
     const int musicbanksize = 0x2000;
     const int dpcmbanksize = 0x4000;
-    const bool flatTrackData = canUseFlatTrackBanks(seqdata, musicnum);
 
     char c;
 
@@ -1176,75 +1175,137 @@ void FileWriter::createNsf()
     nsfhead[0x09] = 0x80;
     nsfhead[0x7b] = expdevice;   // 拡張音源
 
-    if (expdevice & Expdev::VRC6)
+    auto driverPath = [&](bool flat)
     {
-        drv += flatTrackData ? L"bin\\drv_vrc6_flat.bin" : L"bin\\drv_vrc6.bin";
+        std::wstring drv = dir;
+        if (expdevice & Expdev::VRC6)
+        {
+            drv += flat ? L"bin\\drv_vrc6_flat.bin" : L"bin\\drv_vrc6.bin";
+        }
+        else if (expdevice & Expdev::VRC7)
+        {
+            drv += flat ? L"bin\\drv_vrc7_flat.bin" : L"bin\\drv_vrc7.bin";
+        }
+        else if (expdevice & Expdev::FDS)
+        {
+            drv += flat ? L"bin\\drv_fds_flat.bin" : L"bin\\drv_fds.bin";
+        }
+        else if (expdevice & Expdev::MMC5)
+        {
+            drv += flat ? L"bin\\drv_mmc5_flat.bin" : L"bin\\drv_mmc5.bin";
+        }
+        else if (expdevice & Expdev::N163)
+        {
+            drv += flat ? L"bin\\drv_n163_flat.bin" : L"bin\\drv_n163.bin";
+        }
+        else if (expdevice & Expdev::SS5B)
+        {
+            drv += flat ? L"bin\\drv_ss5b_flat.bin" : L"bin\\drv_ss5b.bin";
+        }
+        else
+        {
+            //2A03
+            drv += flat ? L"bin\\drv_flat.bin" : L"bin\\drv.bin";
+        }
+        return drv;
+    };
+
+    struct NsfDriver
+    {
+        std::vector<unsigned char> image;   // $8000-$9FFFの固定バンク
+        int bgmPointer;                     // 曲データのベースアドレスを持つワードのアドレス
+        int codeEnd;                        // ドライバの次の空きアドレス
+    };
+
+    auto loadDriver = [&](bool flat)
+    {
+        std::wstring drv = driverPath(flat);
+        auto drvsize = Utils::GetFileSize(drv);
+        if (drvsize > fixeddrvsize)
+        {
+            std::cerr << "NSF driver size has reached maximum." << std::endl;
+            std::cerr << "Driver data : " << drvsize << " bytes, Max : " << fixeddrvsize << " bytes" << std::endl;
+            exit(1);
+        }
+
+        std::ifstream drvifs(drv, std::ifstream::in | std::ifstream::binary);
+        if (!drvifs)
+        {
+            std::cerr << "Faild file open driver file." << std::endl;
+            exit(1);
+        }
+
+        NsfDriver driver;
+        driver.image.assign(fixeddrvsize, 0);
+        drvifs.read(reinterpret_cast<char*>(driver.image.data()), fixeddrvsize);
+
+        // "DRFMNSF", init, play, BGMポインタのアドレス, ドライバ末尾の次のアドレス
+        const auto& md = driver.image;
+        const int metadataSize = 15;
+        if (drvifs.gcount() < metadataSize ||
+            md[0] != 'D' || md[1] != 'R' || md[2] != 'F' || md[3] != 'M' ||
+            md[4] != 'N' || md[5] != 'S' || md[6] != 'F')
+        {
+            std::cerr << "Invalid driver metadata." << std::endl;
+            exit(1);
+        }
+        driver.bgmPointer = md[11] | (md[12] << 8);
+        driver.codeEnd = md[13] | (md[14] << 8);
+        if (driver.codeEnd < fixeddrvaddr + metadataSize || driver.codeEnd > musicbankaddr ||
+            driver.bgmPointer < fixeddrvaddr || driver.bgmPointer + 2 > driver.codeEnd)
+        {
+            std::cerr << "Invalid driver metadata." << std::endl;
+            exit(1);
+        }
+        return driver;
+    };
+
+    // 共通データ（曲アドレス表、波形、エンベロープ、サブルーチンなど）が固定バンクの空きに収まれば、
+    // $A000の直前に1つだけ置き、曲バンクごとの複製をなくす。
+    // シーケンス中のアドレスはすべてベースアドレスからの相対値なので、
+    // ベースを$A000 - 共通データ長にすれば曲バンク側のデータは$A000から始まる。
+    const int commonSize = analyzeSequenceLayout(seqdata, musicnum).commonEnd;
+    auto commonFits = [&](const NsfDriver& driver)
+    {
+        return commonSize <= musicbankaddr - driver.codeEnd;
+    };
+
+    NsfDriver driver = loadDriver(true);
+    bool commonInFixedBank = commonFits(driver);
+    bool flatTrackData = canUseFlatTrackBanks(seqdata, musicnum,
+        musicbanksize + (commonInFixedBank ? commonSize : 0));
+    if (!flatTrackData)
+    {
+        driver = loadDriver(false);
+        commonInFixedBank = commonFits(driver);
     }
-    else if (expdevice & Expdev::VRC7)
+    const int bankCapacity = musicbanksize + (commonInFixedBank ? commonSize : 0);
+
+    if (commonInFixedBank)
     {
-        drv += flatTrackData ? L"bin\\drv_vrc7_flat.bin" : L"bin\\drv_vrc7.bin";
-    }
-    else if (expdevice & Expdev::FDS)
-    {
-        drv += flatTrackData ? L"bin\\drv_fds_flat.bin" : L"bin\\drv_fds.bin";
-    }
-    else if (expdevice & Expdev::MMC5)
-    {
-        drv += flatTrackData ? L"bin\\drv_mmc5_flat.bin" : L"bin\\drv_mmc5.bin";
-    }
-    else if (expdevice & Expdev::N163)
-    {
-        drv += flatTrackData ? L"bin\\drv_n163_flat.bin" : L"bin\\drv_n163.bin";
-    }
-    else if (expdevice & Expdev::SS5B)
-    {
-        drv += flatTrackData ? L"bin\\drv_ss5b_flat.bin" : L"bin\\drv_ss5b.bin";
-    }
-    else
-    {
-        //2A03
-        drv += flatTrackData ? L"bin\\drv_flat.bin" : L"bin\\drv.bin";
+        const int commonAddr = musicbankaddr - commonSize;
+        const int commonPos = commonAddr - fixeddrvaddr;
+        std::copy(seqdata.begin(), seqdata.begin() + commonSize, driver.image.begin() + commonPos);
+        for (int i = 0; i < musicnum; i++)
+        {
+            // 各曲バンクの先頭（$A000）にその曲のヘッダがある
+            driver.image[commonPos + i * 2] = commonSize & 0xff;
+            driver.image[commonPos + i * 2 + 1] = (commonSize >> 8) & 0xff;
+        }
+        const int pointerPos = driver.bgmPointer - fixeddrvaddr;
+        driver.image[pointerPos] = commonAddr & 0xff;
+        driver.image[pointerPos + 1] = (commonAddr >> 8) & 0xff;
     }
 
-    auto drvsize = Utils::GetFileSize(drv);
-    if (drvsize > fixeddrvsize)
-    {
-        std::cerr << "NSF driver size has reached maximum." << std::endl;
-        std::cerr << "Driver data : " << drvsize << " bytes, Max : " << fixeddrvsize << " bytes" << std::endl;
-        exit(1);
-    }
-
-    ifs.open(drv, std::ifstream::in | std::ifstream::binary);
-    if (!ifs)
-    {
-        std::cerr << "Faild file open driver file." << std::endl;
-        exit(1);
-    }
-
-    unsigned char driverMetadata[11];
-    ifs.read(reinterpret_cast<char*>(driverMetadata), sizeof(driverMetadata));
-    if (ifs.gcount() != sizeof(driverMetadata) ||
-        driverMetadata[0] != 'D' || driverMetadata[1] != 'R' ||
-        driverMetadata[2] != 'F' || driverMetadata[3] != 'M' ||
-        driverMetadata[4] != 'N' || driverMetadata[5] != 'S' ||
-        driverMetadata[6] != 'F')
-    {
-        std::cerr << "Invalid driver metadata." << std::endl;
-        exit(1);
-    }
-
-    nsfhead[0x0a] = driverMetadata[7];   // Init address
-    nsfhead[0x0b] = driverMetadata[8];
-    nsfhead[0x0c] = driverMetadata[9];   // Play address
-    nsfhead[0x0d] = driverMetadata[10];
+    nsfhead[0x0a] = driver.image[7];   // Init address
+    nsfhead[0x0b] = driver.image[8];
+    nsfhead[0x0c] = driver.image[9];   // Play address
+    nsfhead[0x0d] = driver.image[10];
 
     for (int i = 0; i < 8; i++)
     {
         nsfhead[0x70 + i] = i;
     }
-
-    ifs.clear();
-    ifs.seekg(0, std::ios::beg);
 
     std::ofstream ofs;
     ofs.open(outputPath, std::ofstream::out | std::ofstream::binary);
@@ -1303,26 +1364,11 @@ void FileWriter::createNsf()
         }
     }
 
-    for (int i = 0; i < fixeddrvsize; i++)
+    ofs.write(reinterpret_cast<const char*>(driver.image.data()), driver.image.size());
+    if (!ofs)
     {
-        if (ofs)
-        {
-            ifs.read(&c, sizeof(char));
-            if (!ifs.eof())
-            {
-                ofs.write(&c, sizeof(char));
-            }
-            else
-            {
-                c = 0;
-                ofs.write(&c, sizeof(char));
-            }
-        }
-        else
-        {
-            std::cerr << "Faild to write file." << std::endl;
-            exit(1);
-        }
+        std::cerr << "Faild to write file." << std::endl;
+        exit(1);
     }
 
     auto readWord = [](const std::vector<unsigned char>& data, int pos)
@@ -1457,14 +1503,16 @@ void FileWriter::createNsf()
             bank.insert(bank.end(), seqdata.begin() + headerpos, seqdata.begin() + oldTrackDataStart);
             bank.insert(bank.end(), seqdata.begin() + trackaddr[track], seqdata.begin() + trackend);
 
-            if (bank.size() > musicbanksize)
+            if (bank.size() > static_cast<size_t>(bankCapacity))
             {
+                // 共通データを固定バンクに置く場合、曲バンクには共通データ以降だけが入る
+                const int sharedSize = commonInFixedBank ? commonend : 0;
                 std::cerr << "Sequence data size has reached maximum for a track." << std::endl;
-                std::cerr << "Track data : " << bank.size() << " bytes, Max : " << musicbanksize << " bytes" << std::endl;
+                std::cerr << "Track data : " << bank.size() - sharedSize << " bytes, Max : " << musicbanksize << " bytes" << std::endl;
                 exit(1);
             }
 
-            bank.resize(musicbanksize, 0);
+            bank.resize(bankCapacity, 0);
             if (track == 0)
             {
                 result.first = std::move(bank);
@@ -1480,7 +1528,7 @@ void FileWriter::createNsf()
     std::vector<MusicBanks> musicbanks;
     if (flatTrackData)
     {
-        for (auto& bank : makeFlatTrackBanks(seqdata, musicnum))
+        for (auto& bank : makeFlatTrackBanks(seqdata, musicnum, bankCapacity))
         {
             musicbanks.push_back({ std::move(bank), {} });
         }
@@ -1490,6 +1538,23 @@ void FileWriter::createNsf()
         for (int i = 0; i < musicnum; i++)
         {
             musicbanks.push_back(makeMusicBanks(i));
+        }
+    }
+
+    if (commonInFixedBank)
+    {
+        // 共通データは固定バンクにあるので、曲バンクからは取り除いて$A000から曲データを置く
+        auto dropCommon = [&](std::vector<unsigned char>& bank)
+        {
+            bank.erase(bank.begin(), bank.begin() + commonend);
+        };
+        for (auto& banks : musicbanks)
+        {
+            dropCommon(banks.first);
+            for (auto& bank : banks.additional)
+            {
+                dropCommon(bank);
+            }
         }
     }
 

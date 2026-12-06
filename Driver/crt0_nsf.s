@@ -4,8 +4,11 @@
 	.import		_init
 	.import		_play
 
+	.import		bgm_00
+
 	; Linker generated symbols
 	.import		__STACK_START__,	__STACK_SIZE__
+	.import		__RODATA_RUN__,	__RODATA_SIZE__
 
 	.include	"drv.inc"
 
@@ -16,6 +19,10 @@
 .segment	"STARTUP"
 .byte		"DRFMNSF"
 .addr		_init, _play
+; The compiler may place the shared sequence data at the end of the fixed bank.
+; It needs the sequence base pointer to patch and the first free address after the driver.
+; RODATA is the last segment in the fixed bank.
+.addr		bgm_00, __RODATA_RUN__ + __RODATA_SIZE__
 
 start:
 
