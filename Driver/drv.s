@@ -3734,13 +3734,20 @@ sw_sweep_delay_table:
 		tay
 		lda #%10000000
 		sta $4089			;Wavetable書き込み許可
-		lda #64
-		sta Work + 2
 		lda FdsWavAddr_H	;波形アドレス計算
 		sta Work + 1
 		lda FdsWavAddr_L
 		sta Work
-		jsr fds_addr
+		lda (Work), y		;先頭16バイトの表で音色番号を詰めた格納位置に変換
+		tay
+		lda #64
+		sta Work + 2
+		lda Work
+		clc
+		adc #16				;表の次から波形データ
+		bcc :+
+		inc Work + 1
+	:	jsr fds_addr
 		ldy #63				;波形書き込み
 	@W:
 		lda (Work), y

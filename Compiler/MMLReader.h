@@ -126,6 +126,12 @@ private:
 	int n163MaxChannelCount = 8;
 	int n163WaveDataSize = 64;
 	std::map<int, std::vector<unsigned char>> vrc7Patches;
+	std::map<int, int> fdsModSlots;	// @fdsmの番号→詰めた格納位置
+
+	static constexpr int FDS_WAVE_COUNT = 16;			// ドライバは音色番号の下位4bitで波形を選ぶ
+	static constexpr size_t FDS_WAVE_SIZE = 64;
+	static constexpr size_t FDS_MOD_SIZE = 32;
+	static constexpr int FDS_MOD_MAX_COUNT = 255;		// $ffはモジュレータ無効を表す
 
 	bool skipUntil(std::string input);
 	bool isDigit(char c);

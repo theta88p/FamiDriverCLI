@@ -1819,6 +1819,13 @@ void MMLReader::readWaveData(std::vector<unsigned char>& out)
                             exit(1);
                         }
 
+                        // ドライバは音色番号の下位4bitで波形を選ぶ
+                        if (fdsw && (wavnum < 0 || wavnum >= FDS_WAVE_COUNT))
+                        {
+                            std::cerr << "Line " << linenum << " : [Wave difinition] FDS wave number must be 0 to " << FDS_WAVE_COUNT - 1 << "." << std::endl;
+                            exit(1);
+                        }
+
                         skipSpace();
                         if (isNextChar('{'))
                         {
@@ -1835,7 +1842,7 @@ void MMLReader::readWaveData(std::vector<unsigned char>& out)
                                             exit(1);
                                         }
 
-                                        if (wavdata[wavnum].size() >= 64)
+                                        if (wavdata[wavnum].size() >= FDS_WAVE_SIZE)
                                         {
                                             std::cerr << "Line " << linenum << " : [Wave difinition] Too many waveform data." << std::endl;
                                             exit(1);
@@ -1876,6 +1883,12 @@ void MMLReader::readWaveData(std::vector<unsigned char>& out)
                                         exit(1);
                                     }
                                 }
+                            }
+
+                            if (fdsw && (!wavdata.count(wavnum) || wavdata[wavnum].size() != FDS_WAVE_SIZE))
+                            {
+                                std::cerr << "Line " << linenum << " : [Wave difinition] FDS wave #" << wavnum << " must have exactly " << FDS_WAVE_SIZE << " values." << std::endl;
+                                exit(1);
                             }
                         }
                         else
@@ -1952,8 +1965,14 @@ void MMLReader::readWaveData(std::vector<unsigned char>& out)
     }
     else
     {
+        // 先頭に音色番号→詰めた格納位置の表を置き、番号の欠番を詰めて格納する。
+        // 音色エンベロープでも番号が変わるため、変換はドライバ側で表を引いて行う。
+        // 未定義の番号は先頭の波形を指す。
+        out.assign(FDS_WAVE_COUNT, 0);
+        unsigned char slot = 0;
         for (const auto& [wavnum, data] : wavdata)
         {
+            out[wavnum] = slot++;
             std::copy(data.begin(), data.end(), std::back_inserter(out));
         }
     }
@@ -2023,7 +2042,7 @@ void MMLReader::readModData(std::vector<unsigned char>& out)
                                             exit(1);
                                         }
 
-                                        if (moddata[wavnum].size() >= 32)
+                                        if (moddata[wavnum].size() >= FDS_MOD_SIZE)
                                         {
                                             std::cerr << "Line " << linenum << " : [Modulation difinition] Too many modulation waveform data." << std::endl;
                                             exit(1);
@@ -2044,6 +2063,12 @@ void MMLReader::readModData(std::vector<unsigned char>& out)
                                         exit(1);
                                     }
                                 }
+                            }
+
+                            if (fdsm && (!moddata.count(wavnum) || moddata[wavnum].size() != FDS_MOD_SIZE))
+                            {
+                                std::cerr << "Line " << linenum << " : [Modulation difinition] FDS modulation #" << wavnum << " must have exactly " << FDS_MOD_SIZE << " values." << std::endl;
+                                exit(1);
                             }
                         }
                         else
@@ -2081,8 +2106,18 @@ void MMLReader::readModData(std::vector<unsigned char>& out)
     }
 
 
+    // 番号の欠番を詰めて格納し、@fdsmの番号は格納位置に変換して出力する
+    fdsModSlots.clear();
     for (const auto& [wavnum, data] : moddata)
     {
+        int slot = static_cast<int>(fdsModSlots.size());
+        if (slot >= FDS_MOD_MAX_COUNT)
+        {
+            std::cerr << "[Modulation difinition] Too many FDS modulations. Up to " << FDS_MOD_MAX_COUNT << " can be defined." << std::endl;
+            exit(1);
+        }
+        fdsModSlots[wavnum] = slot;
+
         int temp = 0;
         for (int i = 0, size = (int)data.size(); i < size; i++)
         {
@@ -3037,8 +3072,13 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         {
                             if (n >= 0)
                             {
+                                if (!fdsModSlots.count(n))
+                                {
+                                    std::cerr << "Line " << linenum << " : FDS modulation #" << n << " is not defined." << std::endl;
+                                    exit(1);
+                                }
                                 data.push_back(FDS_MOD_TONE);
-                                data.push_back(n);
+                                data.push_back(static_cast<unsigned char>(fdsModSlots.at(n)));
                                 fdsModSpecified = true;
                             }
                             else
