@@ -2011,6 +2011,7 @@ sw_sweep_delay_table:
 		rts
 .endproc
 
+.ifndef FLAT_TRACK_DATA	;フラットな曲データでは呼ばれないので組み込まない
 ;NSFのトラック別シーケンスバンクを選択する
 .proc select_track_bank
 		lda DrvBankedMode
@@ -2029,6 +2030,7 @@ sw_sweep_delay_table:
 	@E:
 		rts
 .endproc
+.endif
 
 ;拡張音源DSPの$C000-$DFFFへ8KB PRGバンクを選択する
 .proc select_dsp_bank
@@ -2624,8 +2626,26 @@ sw_sweep_delay_table:
 		sta Volume, x
 		rts
 	mult:
-		ldy TrVolume, x
+		;Volume * (TrVolume + 1) / 16
+		ldy Work + 2		;TrVolume
 		iny					;16で割る都合上1を足す
+		cpy #16
+		beq store			;* 16 / 16 ならそのまま
+		bcs wide			;相対指定でTrVolumeが16以上になったときは汎用の乗算
+		sty Work + 4		;掛ける数は1～15（4bit）なので4回で済ませる
+		sta Work + 5
+		lda #0
+		ldy #4
+	@loop:
+		lsr Work + 4
+		bcc :+
+		clc
+		adc Work + 5
+	:	ror					;繰り上がりごと右にずらす。4回ずらすとAが積 / 16になる
+		dey
+		bne @loop
+		beq store			;dey後はZ=1なので必ず分岐
+	wide:
 		jsr multiply		;a * y
 		lsr Work + 3		;16で割る
 		ror Work + 2
