@@ -2182,6 +2182,15 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
     int pddist = 4;
     int pdvol = 0;
     int pdlen = 0;
+    // Note bytes are 0x00-0x6b (o0c-o8b); higher values are rest and command codes in the driver.
+    auto checkNoteRange = [&](int note)
+    {
+        if (note < 0 || note > 0x6b)
+        {
+            std::cerr << "Line " << linenum << " : Note is out of range (o0c-o8b)." << std::endl;
+            exit(1);
+        }
+    };
     int shorten = 0;
     bool deflenIsFrames = false;
     int usingNoteMap = -1;
@@ -2696,6 +2705,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         newNN += sweepStart;
                     }
 
+                    checkNoteRange(newNN);
                     skipSpace();
                     calcLength(newNN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
                 }
@@ -2715,6 +2725,8 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 {
                     nn += sweepStart;
                 }
+
+                checkNoteRange(nn);
 
                 //あまり大きくなり過ぎないようにする
                 while (prevnotes.size() > 20)
@@ -3693,6 +3705,13 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                                 skipSpace();
                                 if (getMultiDigit(n))
                                 {
+                                    // The delayed note length is timebase / n, so it must be a nonzero
+                                    // fraction that leaves at least one tick.
+                                    if (n <= 0 || n > timebase)
+                                    {
+                                        std::cerr << "Line " << linenum << " : Psuedo delay length must be between 1 and " << timebase << "." << std::endl;
+                                        exit(1);
+                                    }
                                     pdlen = n;
                                     usePDelay = true;
                                     res = true;
