@@ -42,6 +42,8 @@ static char kyodaku[]{
 namespace
 {
     constexpr int musicBankSize = 0x2000;
+    // VRC6 maps a whole 16KB PRG bank at $8000-$BFFF, so its music banks can use all of it.
+    constexpr int vrc6MusicBankSize = 0x4000;
 
     int readSequenceWord(const std::vector<unsigned char>& data, int pos)
     {
@@ -107,13 +109,13 @@ namespace
         return layout;
     }
 
-    bool canUseFlatTrackBanks(const std::vector<unsigned char>& seqdata, int musicnum)
+    bool canUseFlatTrackBanks(const std::vector<unsigned char>& seqdata, int musicnum, int bankCapacity = musicBankSize)
     {
         const auto layout = analyzeSequenceLayout(seqdata, musicnum);
         for (size_t music = 0; music < layout.musicStart.size(); music++)
         {
             const int bankSize = layout.commonEnd + layout.musicEnd[music] - layout.musicStart[music];
-            if (bankSize > musicBankSize)
+            if (bankSize > bankCapacity)
             {
                 return false;
             }
@@ -122,7 +124,7 @@ namespace
     }
 
     std::vector<std::vector<unsigned char>> makeFlatTrackBanks(
-        const std::vector<unsigned char>& seqdata, int musicnum)
+        const std::vector<unsigned char>& seqdata, int musicnum, int bankCapacity = musicBankSize)
     {
         const auto layout = analyzeSequenceLayout(seqdata, musicnum);
         std::vector<std::vector<unsigned char>> banks;
@@ -157,12 +159,12 @@ namespace
                 oldHeader += 4;
                 newHeader += 4;
             }
-            if (oldHeader >= oldEnd || bank.size() > musicBankSize)
+            if (oldHeader >= oldEnd || bank.size() > static_cast<size_t>(bankCapacity))
             {
                 std::cerr << "Invalid track header." << std::endl;
                 exit(1);
             }
-            bank.resize(musicBankSize, 0);
+            bank.resize(bankCapacity, 0);
             banks.push_back(std::move(bank));
         }
         return banks;
@@ -481,7 +483,8 @@ void FileWriter::createNes()
     Utils::GetModuleDir(dir);
     std::wstring drv = dir;
     std::wstring data = dir;
-    const bool flatTrackData = canUseFlatTrackBanks(seqdata, musicnum);
+    const int trackBankSize = (expdevice & Expdev::VRC6) ? vrc6MusicBankSize : musicBankSize;
+    const bool flatTrackData = canUseFlatTrackBanks(seqdata, musicnum, trackBankSize);
 
     if (expdevice & Expdev::VRC6)
     {
@@ -717,13 +720,13 @@ void FileWriter::createNes()
                 }
                 bank.insert(bank.end(), seqdata.begin() + headerpos, seqdata.begin() + oldTrackDataStart);
                 bank.insert(bank.end(), seqdata.begin() + trackaddr[track], seqdata.begin() + trackend);
-                if (bank.size() > musicbanksize)
+                if (bank.size() > static_cast<size_t>(trackBankSize))
                 {
                     std::cerr << "Sequence data size has reached maximum for a track." << std::endl;
-                    std::cerr << "Track data : " << bank.size() << " bytes, Max : " << musicbanksize << " bytes" << std::endl;
+                    std::cerr << "Track data : " << bank.size() << " bytes, Max : " << trackBankSize << " bytes" << std::endl;
                     exit(1);
                 }
-                bank.resize(musicbanksize, 0);
+                bank.resize(trackBankSize, 0);
                 if (track == 0)
                 {
                     result.first = std::move(bank);
@@ -739,7 +742,7 @@ void FileWriter::createNes()
         std::vector<MusicBanks> musicbanks;
         if (flatTrackData)
         {
-            for (auto& bank : makeFlatTrackBanks(seqdata, musicnum))
+            for (auto& bank : makeFlatTrackBanks(seqdata, musicnum, trackBankSize))
             {
                 musicbanks.push_back({ std::move(bank), {} });
             }
@@ -868,10 +871,10 @@ void FileWriter::createNes()
             }
             std::vector<unsigned char> padding(musicbanksize, 0);
             int writtenSlots = 0;
+            // Each slot is one 16KB bank at $8000-$BFFF, filled by a single music bank.
             auto writeVrc6Music = [&](const std::vector<unsigned char>& bank)
             {
                 writeBank(bank);
-                writeBank(padding);
                 writtenSlots++;
             };
             for (const auto& banks : musicbanks)

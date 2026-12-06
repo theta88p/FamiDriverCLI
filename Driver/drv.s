@@ -475,9 +475,14 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		.endif
 		sta Work + 1
 		sta SeqAddr_H
-		tya
+		tya				;曲の先頭バンク = 曲番号 + コンパイラの先頭曲バンク
+		.if .defined(VRC7)
 		clc
 		adc #2
+		.elseif .defined(MMC3) .or .defined(MMC5) .or .defined(SS5B) .or .defined(N163)
+		clc
+		adc #1
+		.endif
 		jsr select_dsp_bank
 	@address_ready:
 		.endif
