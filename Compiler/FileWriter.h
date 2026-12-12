@@ -15,6 +15,10 @@ private:
 	std::map<int, DpcmInfo> dpcmlist;
 	std::vector<unsigned char> seqdata;
 
+	void writeNes();
+	void writeFds();
+	void patchDspInfo();
+
 public:
 	FileWriter();
 	FileWriter(std::wstring& path, MMLReader& mmlreader);

@@ -212,7 +212,129 @@ void FileWriter::createBin()
     ofs.close();
 }
 
+// Song count and title shown by the DSP player. The driver keeps them after
+// this signature (main_nes.s); DSP_TITLE_WIDTH in drv.inc must match.
+static const char dspInfoSignature[]{ 'D', 'R', 'F', 'M', 'D', 'S', 'P', 0 };
+const int dspTitleWidth = 23;
+
+namespace
+{
+    bool isValidUtf8(const std::string& text)
+    {
+        size_t i = 0;
+        while (i < text.size())
+        {
+            const auto ch = static_cast<unsigned char>(text[i]);
+            const int length = ch < 0x80 ? 1 : (ch & 0xe0) == 0xc0 ? 2 : (ch & 0xf0) == 0xe0 ? 3 : (ch & 0xf8) == 0xf0 ? 4 : 0;
+            if (length == 0 || i + length > text.size())
+            {
+                return false;
+            }
+            for (int j = 1; j < length; j++)
+            {
+                if ((static_cast<unsigned char>(text[i + j]) & 0xc0) != 0x80)
+                {
+                    return false;
+                }
+            }
+            i += length;
+        }
+        return true;
+    }
+
+    // The DSP font has ASCII $20-$5F: letters become upper case and every
+    // other character, such as one multibyte character (UTF-8 or Shift_JIS), becomes '?'.
+    std::string makeDspTitle(const std::string& title)
+    {
+        const bool utf8 = isValidUtf8(title);
+        std::string text;
+        for (size_t i = 0; i < title.size() && text.size() < dspTitleWidth; i++)
+        {
+            auto ch = static_cast<unsigned char>(title[i]);
+            if (ch >= 0x80)
+            {
+                if (utf8)
+                {
+                    while (i + 1 < title.size() && (static_cast<unsigned char>(title[i + 1]) & 0xc0) == 0x80)
+                    {
+                        i++;
+                    }
+                }
+                else if ((ch >= 0x81 && ch <= 0x9f) || (ch >= 0xe0 && ch <= 0xfc))
+                {
+                    i++;    // Shift_JISの2バイト文字
+                }
+                text += '?';
+                continue;
+            }
+            if (ch >= 'a' && ch <= 'z')
+            {
+                ch -= 'a' - 'A';
+            }
+            text += (ch >= 0x20 && ch < 0x60) ? static_cast<char>(ch) : '?';
+        }
+        std::string line(dspTitleWidth, ' ');
+        std::copy(text.begin(), text.end(), line.begin() + (dspTitleWidth - text.size()) / 2);
+        return line;
+    }
+}
+
+void FileWriter::patchDspInfo()
+{
+    std::vector<unsigned char> rom;
+    {
+        std::ifstream ifs(outputPath, std::ifstream::in | std::ifstream::binary);
+        rom.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+        if (!ifs.eof() && !ifs)
+        {
+            std::cerr << "Faild to read file." << std::endl;
+            exit(1);
+        }
+    }
+
+    auto pos = std::search(rom.begin(), rom.end(), std::begin(dspInfoSignature), std::end(dspInfoSignature),
+        [](unsigned char a, char b) { return a == static_cast<unsigned char>(b); });
+    const size_t infoSize = sizeof(dspInfoSignature) + 1 + dspTitleWidth;
+    if (pos == rom.end() || static_cast<size_t>(rom.end() - pos) < infoSize)
+    {
+        std::cerr << "Invalid DSP driver." << std::endl;
+        exit(1);
+    }
+
+    // drv_sndreq doubles the song number to read the song table.
+    if (musicnum < 1 || musicnum > 128)
+    {
+        std::cerr << "Song count must be 1 to 128 for DSP output." << std::endl;
+        exit(1);
+    }
+
+    pos += sizeof(dspInfoSignature);
+    *pos++ = static_cast<unsigned char>(musicnum);
+    const auto line = makeDspTitle(title);
+    std::copy(line.begin(), line.end(), pos);
+
+    std::ofstream ofs(outputPath, std::ofstream::out | std::ofstream::binary);
+    ofs.write(reinterpret_cast<const char*>(rom.data()), rom.size());
+    if (!ofs)
+    {
+        std::cerr << "Faild to write file." << std::endl;
+        exit(1);
+    }
+}
+
 void FileWriter::createFds()
+{
+    writeFds();
+    patchDspInfo();
+}
+
+void FileWriter::createNes()
+{
+    writeNes();
+    patchDspInfo();
+}
+
+void FileWriter::writeFds()
 {
     std::wstring dir;
     Utils::GetModuleDir(dir);
@@ -476,7 +598,7 @@ void FileWriter::createFds()
 }
 
 
-void FileWriter::createNes()
+void FileWriter::writeNes()
 {
     std::ifstream ifs;
     std::wstring dir;

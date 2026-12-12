@@ -19,7 +19,7 @@ DPCMinfo:
 ; パレット
 .segment "RODATA"
 palette:
-	.byte	$0f, $0f, $15, $30
+	.byte	$0f, $0f, $0c, $30		;色2はヘッダとフッタの境界の地色
 	.byte	$0f, $0c, $1c, $30
 	.byte	$0f, $0c, $05, $30
 	.byte	$0f, $13, $36, $30

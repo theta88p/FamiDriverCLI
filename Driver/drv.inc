@@ -7,6 +7,7 @@
 
 MAX_TRACK 	=	16
 LAST_TRACK	=	MAX_TRACK - 1
+DSP_TITLE_WIDTH	=	23		;DSPの曲名の幅（コンパイラと同じ値）
 MAX_LOOP	=	3
 
 DRV_IS_FREE			=	%00000001	;処理中フラグ

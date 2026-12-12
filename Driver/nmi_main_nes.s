@@ -9,6 +9,7 @@
 .import		__ss
 .import		__m
 .import		__mm
+.import		DspPlaying
 
 .include	"drv.inc"
 
@@ -44,36 +45,39 @@
 ; Count-up
 ;---------------------------------------
 Count:
+	lda DspPlaying		;停止中と曲の終了後は進めない
+	beq exit
+	;時間の各桁はフォントのタイル番号（'0' = $40）
 @cc:
 	inc	__c
 	ldx	__c
-	cpx	#$3a
+	cpx	#$4a
 	bne	exit
-	lda	#$30
+	lda	#$40
 	sta	__c
 	inc __cc
 	ldx __cc
-	cpx #$36
+	cpx #$46
 	bne exit
 	sta __cc
 	inc __s
 @ss:
 	ldx	__s
-	cpx	#$3a
+	cpx	#$4a
 	bne	exit
-	lda	#$30
+	lda	#$40
 	sta	__s
 	inc __ss
 	ldx __ss
-	cpx #$36
+	cpx #$46
 	bne exit
 	sta __ss
 	inc __m
 @mm:
 	ldx	__m
-	cpx	#$3a
+	cpx	#$4a
 	bne	exit
-	lda #$30
+	lda #$40
 	sta __m
 	inc __mm
 exit:

@@ -11,6 +11,8 @@
 .import		ActTbl
 .import		DpcmPlayingStart
 .import		palette
+.import		DspSongCount
+.import		DspTitle
 .ifdef N163
 .import		N163ChCount
 .import		N163FreqTbl_L
@@ -26,6 +28,8 @@
 .export 	dsp_main
 .export 	dsp_write
 .export		drop_inc
+.export		dsp_song_start
+.export		DspPlaying
 .export		__c
 .export		__cc
 .export		__s
@@ -61,10 +65,15 @@ __s:		.res	1
 __ss:		.res	1
 __m:		.res	1
 __mm:		.res	1
+DspPlaying:	.res	1		;0以外なら演奏時間を進める（NMIが参照）
+SongText:	.res	7		;"001/003"
+MinL:		.res	1		;曲開始後の残りCPU時間の最小値
+MinH:		.res	1
+MinSkip:	.res	1		;曲開始直後に最小値の計算から除くフレーム数
 
 .zeropage
 
-POctHead:		.res	3
+POctHead:		.res	3		;発音中は'O'、消音中は空白。表示はせず、状態の判定にだけ使う
 POctave:		.res	3
 PNote:			.res	3
 PSharp:			.res	3
@@ -91,6 +100,10 @@ CpuL1:			.res	1
 CpuL2:			.res	1
 CpuH1:			.res	1
 CpuH2:			.res	1
+MinL1:			.res	1		;CpuL1からhex_textで書けるようにCpuH2の後に並べる
+MinL2:			.res	1
+MinH1:			.res	1
+MinH2:			.res	1
 CpuBar:			.res	1
 PDpcmAddr:		.res	4
 DspDirty:		.res	2
@@ -159,7 +172,46 @@ YPOS3 = $57
 YPOS4 = $87
 YPOS5 = $9f
 YPOS_EXP = $6f
-YPOS_CPU = $bf
+YPOS_CPU = $b7
+
+; bg.chr: $30-$6F hold the font for ASCII $20-$5F (tile = ASCII + $10).
+TILE_FONT	= $10
+TILE_0		= '0' + TILE_FONT
+TILE_A		= 'A' + TILE_FONT
+TILE_COLON	= ':' + TILE_FONT
+TILE_MINUS	= '-' + TILE_FONT
+TILE_SLASH	= '/' + TILE_FONT
+TILE_SHARP	= '#' + TILE_FONT
+TILE_OCTAVE	= 'O' + TILE_FONT
+TILE_KEYS	= $70		;鍵盤21枚（$70-$84）
+TILE_RULER	= $85		;ノイズ・DPCMの目盛り
+TILE_MARK_SQ	= $86		;鍵盤の印（EとBの白鍵）
+TILE_MARK	= $87		;鍵盤の印（白鍵）
+TILE_MARK_HALF	= $88		;鍵盤の印（黒鍵）
+TILE_MARK_RULER	= $89		;目盛りの印
+TILE_BAND_TOP	= $a1		;上端に白線、残りはパレット0の色2（ヘッダ下の境界）
+TILE_BAND_BOTTOM	= $a2	;下端に白線、残りはパレット0の色2（フッタ上の境界）
+TILE_EXP	= $8a		;"EXP"（3枚）
+
+TITLE_WIDTH	= DSP_TITLE_WIDTH
+
+; Name table addresses of the text fields.
+TITLE_ADDR	= $2046		;曲名（2行目）
+SONG_ADDR	= $2086		;曲番号/曲数（4行目）
+TIME_ADDR	= $2093		;演奏時間（4行目）
+CPU_ADDR	= $2306		;"CPU CUR"と残りCPU時間（24行目）
+CPU_BAR_ADDR	= $2314		;残りCPUバー（24行目）
+CPU_BAR_LEN	= 9			;$100ごとに1マス。$800以上は全部埋まる
+MIN_ADDR	= $2326		;"REM MIN"と残りCPU時間の最小値（25行目）
+DROP_ADDR	= $2334		;"DROP"とドロップカウンタ（25行目）
+HELP_ADDR	= $2366		;操作説明（27行目）
+
+; ASCII text as font tiles.
+.macro text str
+	.repeat .strlen(str), i
+	.byte	.strat(str, i) + TILE_FONT
+	.endrepeat
+.endmacro
 
 .if .defined(N163) .or .defined(VRC7)
 .segment "DSPCODE"
@@ -212,7 +264,7 @@ duty_dirty_bits:
 		sta DspWork + 5
 		lda halftone, y
 		beq @natural
-		lda #$45
+		lda #TILE_SHARP
 		bne @sharp
 	@natural:
 		lda #$02
@@ -224,7 +276,7 @@ duty_dirty_bits:
 ; X: base APU text row. Compare the unit once and publish it as a whole.
 .proc update_note_text
 		jsr make_note_text
-		lda #$42
+		lda #TILE_OCTAVE
 		cmp POctHead, x
 		bne @changed
 		lda DspWork + 4
@@ -243,7 +295,7 @@ duty_dirty_bits:
 		sta PNote, x
 		lda DspWork + 6
 		sta PSharp, x
-		lda #$42
+		lda #TILE_OCTAVE
 		sta POctHead, x
 		lda DspDirty
 		ora note_dirty_bits, x
@@ -308,29 +360,33 @@ duty_dirty_bits:
 		rts
 .endproc
 
-; $4012 maps to $C000 + value * $40. Hex tiles are consecutive $30-$3f.
+; $4012 maps to $C000 + value * $40. Digits come from HexDigits.
 .proc update_dpcm_address
 		lda DpcmPlayingStart
-		tay
+		sta DspWork + 7
 		lsr
 		lsr
 		and #$0f
-		ora #$30
+		tay
+		lda HexDigits, y
 		sta DspWork + 4
-		tya
+		lda DspWork + 7
 		lsr
 		lsr
 		lsr
 		lsr
 		lsr
 		lsr
-		ora #$3c
+		ora #$0c
+		tay
+		lda HexDigits, y
 		sta DspWork + 5
-		tya
+		lda DspWork + 7
 		asl
 		asl
 		and #$0c
-		ora #$30
+		tay
+		lda HexDigits, y
 		sta DspWork + 6
 		cmp PDpcmAddr + 2
 		bne @changed
@@ -340,7 +396,7 @@ duty_dirty_bits:
 		lda DspWork + 5
 		cmp PDpcmAddr + 0
 		bne @changed
-		lda #$30
+		lda #TILE_0
 		cmp PDpcmAddr + 3
 		beq @done
 	@changed:
@@ -350,7 +406,7 @@ duty_dirty_bits:
 		sta PDpcmAddr + 0
 		lda DspWork + 6
 		sta PDpcmAddr + 2
-		lda #$30
+		lda #TILE_0
 		sta PDpcmAddr + 3
 		lda DspDirty + 1
 		ora #$02
@@ -362,14 +418,17 @@ duty_dirty_bits:
 .proc update_drop_text
 		lda DropCtr
 		and #$0f
-		ora #$30
 		tay
+		lda HexDigits, y
+		sta DspWork + 7
 		lda DropCtr
 		lsr
 		lsr
 		lsr
 		lsr
-		ora #$30
+		tay
+		lda HexDigits, y
+		ldy DspWork + 7
 		cmp Drop1
 		bne @changed
 		cpy Drop2
@@ -405,9 +464,9 @@ duty_dirty_bits:
 		lda DspWork + 2
 		bmi clear_fds_note_text
 		clc
-		adc #$30
+		adc #TILE_0
 		jsr make_note_text
-		lda #$42
+		lda #TILE_OCTAVE
 		cmp PExpOctHead
 		bne @changed
 		lda DspWork + 4
@@ -426,7 +485,7 @@ duty_dirty_bits:
 		sta PExpNote
 		lda DspWork + 6
 		sta PExpSharp
-		lda #$42
+		lda #TILE_OCTAVE
 		sta PExpOctHead
 		lda DspDirty
 		ora #$08
@@ -578,11 +637,11 @@ duty_dirty_bits:
 		lda Tone, x
 		and #$0f
 		bne @p
-		lda #$41
+		lda #'N' + TILE_FONT
 		store_display PTone4, 0, $40
 		jmp ch05
 	@p:
-		lda #$43
+		lda #'P' + TILE_FONT
 		store_display PTone4, 0, $40
 	
 	;----------------ch5----------------
@@ -957,11 +1016,11 @@ duty_dirty_bits:
 		jsr hex_text
 		;下位バイトバー位置
 		lda CpuFrameH
-		cmp #$10
+		cmp #CPU_BAR_LEN - 1
 		bcc @cpu_bar_position
-		lda #$10
+		lda #CPU_BAR_LEN - 1
 		store_display CpuBar, 1, $08
-		lda #88 + 16 * 8
+		lda #(CPU_BAR_ADDR & $1f) * 8 + (CPU_BAR_LEN - 1) * 8
 		jmp @cpu_marker_position
 	@cpu_bar_position:
 		store_display CpuBar, 1, $08	;ここで保存しないとズレる
@@ -978,11 +1037,35 @@ duty_dirty_bits:
 		clc
 		adc DspWork
 		clc
-		adc #88
+		adc #(CPU_BAR_ADDR & $1f) * 8
 	@cpu_marker_position:
 		sta CPUREM + 3
 		lda #YPOS_CPU
 		sta CPUREM + 0
+		;曲開始後の最小値（開始直後のフレームは除く）
+		lda MinSkip
+		beq @minimum
+		dec MinSkip
+		rts
+	@minimum:
+		lda CpuFrameL
+		cmp MinL
+		lda CpuFrameH
+		sbc MinH
+		bcs end
+		lda CpuFrameL
+		ldx CpuFrameH
+	end_min:
+		sta MinL
+		stx MinH
+		ldx #MinL1 - CpuL1
+		jsr hex_text
+		lda MinH
+		ldx #MinH1 - CpuL1
+		jsr hex_text
+		lda DspDirty + 1
+		ora #$10
+		sta DspDirty + 1
 	end:
 		rts
 .endproc
@@ -1100,7 +1183,7 @@ duty_dirty_bits:
 		bcs @note_shape
 		lda DspWork
 		clc
-		adc #$30
+		adc #TILE_0
 		jsr update_note_text
 
 	@note_shape:
@@ -1113,10 +1196,10 @@ duty_dirty_bits:
 		beq @square
 		cmp #11
 		beq @square
-		lda #$5d
+		lda #TILE_MARK
 		jmp @write_key
 	@square:
-		lda #$5c
+		lda #TILE_MARK_SQ
 	@write_key:
 		ldy note_oam_offset, x
 		sta CH1KEY + 1, y
@@ -1125,7 +1208,7 @@ duty_dirty_bits:
 		jmp @end
 	@half:
 		ldy note_oam_offset, x
-		lda #$5e
+		lda #TILE_MARK_HALF
 		sta CH1KEY + 1, y
 		lda note_palette, x
 		ora #%00000010
@@ -1165,21 +1248,21 @@ vrc7_dsp_channel:
 		bit $2002
 .endif
 		;時間表示
-		lda #$20
+		lda #>TIME_ADDR
 		sta $2006
-		lda #$73
+		lda #<TIME_ADDR
 		sta $2006
 		lda __mm
 		sta $2007
 		lda __m
 		sta $2007
-		lda #$44
+		lda #TILE_COLON
 		sta $2007
 		lda __ss
 		sta $2007
 		lda __s
 		sta $2007
-		lda #$44
+		lda #TILE_COLON
 		sta $2007
 		lda __cc
 		sta $2007
@@ -1193,13 +1276,13 @@ vrc7_dsp_channel:
 		sta $2006
 		lda #$d1
 		sta $2006
-		lda POctHead + 0
-		sta $2007
-		lda POctave + 0
-		sta $2007
 		lda PNote + 0
 		sta $2007
 		lda PSharp + 0
+		sta $2007
+		lda POctave + 0
+		sta $2007
+		lda #$02
 		sta $2007
 	@skip_note1:
 		lda DspDirty + 0
@@ -1222,13 +1305,13 @@ vrc7_dsp_channel:
 		sta $2006
 		lda #$31
 		sta $2006
-		lda POctHead + 1
-		sta $2007
-		lda POctave + 1
-		sta $2007
 		lda PNote + 1
 		sta $2007
 		lda PSharp + 1
+		sta $2007
+		lda POctave + 1
+		sta $2007
+		lda #$02
 		sta $2007
 	@skip_note2:
 		lda DspDirty + 0
@@ -1251,13 +1334,13 @@ vrc7_dsp_channel:
 		sta $2006
 		lda #$91
 		sta $2006
-		lda POctHead + 2
-		sta $2007
-		lda POctave + 2
-		sta $2007
 		lda PNote + 2
 		sta $2007
 		lda PSharp + 2
+		sta $2007
+		lda POctave + 2
+		sta $2007
+		lda #$02
 		sta $2007
 	@skip_note3:
 .ifdef FDS
@@ -1269,13 +1352,13 @@ vrc7_dsp_channel:
 		sta $2006
 		lda #$f1
 		sta $2006
-		lda PExpOctHead
-		sta $2007
-		lda PExpOctave
-		sta $2007
 		lda PExpNote
 		sta $2007
 		lda PExpSharp
+		sta $2007
+		lda PExpOctave
+		sta $2007
+		lda #$02
 		sta $2007
 	@skip_fds_note:
 .endif
@@ -1326,19 +1409,52 @@ vrc7_dsp_channel:
 		lda DspDirty + 1
 		and #$04
 		beq @skip_drop
-		lda #$23
+		lda #>(DROP_ADDR + 5)
 		sta $2006
-		lda #$07
+		lda #<(DROP_ADDR + 5)
 		sta $2006
 		lda Drop1
 		sta $2007
 		lda Drop2
 		sta $2007
 	@skip_drop:
-		;残りCPU時間
-		lda #$23
+		;曲番号/曲数
+		lda DspDirty + 1
+		and #$20
+		beq @skip_song
+		lda #>SONG_ADDR
 		sta $2006
-		lda #$26
+		lda #<SONG_ADDR
+		sta $2006
+		ldx #0
+	@song:
+		lda SongText, x
+		sta $2007
+		inx
+		cpx #7
+		bcc @song
+	@skip_song:
+		;残りCPU時間の最小値
+		lda DspDirty + 1
+		and #$10
+		beq @skip_min
+		lda #>(MIN_ADDR + 8)
+		sta $2006
+		lda #<(MIN_ADDR + 8)
+		sta $2006
+		lda MinH2
+		sta $2007
+		lda MinH1
+		sta $2007
+		lda MinL2
+		sta $2007
+		lda MinL1
+		sta $2007
+	@skip_min:
+		;残りCPU時間
+		lda #>(CPU_ADDR + 8)
+		sta $2006
+		lda #<(CPU_ADDR + 8)
 		sta $2006
 		lda CpuH2
 		sta $2007
@@ -1352,9 +1468,9 @@ vrc7_dsp_channel:
 		lda DspDirty + 1
 		and #$08
 		beq @skip_cpu_bar
-		lda #$23
+		lda #>CPU_BAR_ADDR
 		sta $2006
-		lda #$2b
+		lda #<CPU_BAR_ADDR
 		sta $2006
 		ldx #0
 	@cpu_bar:
@@ -1368,7 +1484,7 @@ vrc7_dsp_channel:
 	@cpu_bar_write:
 		sta $2007
 		inx
-		cpx #$11
+		cpx #CPU_BAR_LEN
 		bcc @cpu_bar
 	@skip_cpu_bar:
 	end:
@@ -1447,72 +1563,79 @@ vrc7_dsp_channel:
 
 init_background:
 	.byte	$20, $00, $ff, $00
-	.byte	$20, $7f, $01, $00
-	.byte	$20, $80, $a0, $0a
-	.byte	$20, $a0, $ff, $02
+	.byte	$20, $7f, $a1, $00
+	.byte	$20, $a0, $a0, TILE_BAND_TOP
+	.byte	$20, $c0, $ff, $02
 	.byte	$21, $1f, $ff, $02
 	.byte	$21, $9e, $ff, $02
 	.byte	$22, $1d, $ff, $02
 	.byte	$22, $9c, $ff, $02
-	.byte	$23, $1b, $c5, $02
-	.byte	$23, $60, $a0, $03
-	.byte	$23, $80, $c0, $00
-	.byte	$20, $66, $06, $04, $05, $06, $07, $08, $09
-	.byte	$20, $73, $08, $30, $30, $3a, $30, $30, $3a, $30, $30
+	.byte	$23, $1b, $a5, $02
+	.byte	$23, $40, $a0, TILE_BAND_BOTTOM
+	.byte	$23, $60, $e0, $00
+	.byte	>TIME_ADDR, <TIME_ADDR, $08
+	text	"00:00:00"
 	.byte	$20, $c6, $08, $0b, $0c, $0d, $02, $16, $17, $18, $19
 	.byte	$20, $ce, $88, $02
 	.byte	$20, $d6, $01, $28
 	.byte	$20, $d7, $84, $29
 	.byte	$20, $d6, $01, $28
-	.byte	$20, $e6, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$20, $e6, $15, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $7a, $7b, $7c, $7d, $7e, $7f, $80, $81, $82, $83, $84
 	.byte	$21, $26, $08, $0b, $0e, $0f, $02, $16, $17, $18, $19
 	.byte	$21, $2e, $88, $02
 	.byte	$21, $36, $01, $28
 	.byte	$21, $37, $84, $29
 	.byte	$21, $36, $01, $28
-	.byte	$21, $46, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$21, $46, $15, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $7a, $7b, $7c, $7d, $7e, $7f, $80, $81, $82, $83, $84
 	.byte	$21, $86, $0a, $0b, $10, $11, $02, $1a, $1b, $1c, $1d, $1e, $1f
 	.byte	$21, $96, $01, $28
-	.byte	$21, $a6, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
-	.byte	$21, $e6, $04, $0b, $60, $61, $62
-	.byte	$22, $06, $15, $46, $47, $48, $49, $4a, $4b, $4c, $4d, $4e, $4f, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a
+	.byte	$21, $a6, $15, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $7a, $7b, $7c, $7d, $7e, $7f, $80, $81, $82, $83, $84
+	.byte	$21, $e6, $04, $0b, TILE_EXP, TILE_EXP + 1, TILE_EXP + 2
+	.byte	$22, $06, $15, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $7a, $7b, $7c, $7d, $7e, $7f, $80, $81, $82, $83, $84
 	.byte	$22, $46, $03, $0b, $12, $13
 	.byte	$22, $56, $01, $28
 	.byte	$22, $57, $84, $29
 	.byte	$22, $66, $05, $20, $21, $22, $23, $02
-	.byte	$22, $6b, $90, $5b
+	.byte	$22, $6b, $90, TILE_RULER
 	.byte	$22, $a6, $03, $0b, $14, $15
 	.byte	$22, $b6, $01, $28
 	.byte	$22, $c6, $05, $24, $25, $26, $27, $02
-	.byte	$22, $cb, $90, $5b
-	.byte	$23, $06, $01, $3d
+	.byte	$22, $cb, $90, TILE_RULER
+	.byte	>CPU_ADDR, <CPU_ADDR, $07
+	text	"CPU CUR"
+	.byte	>MIN_ADDR, <MIN_ADDR, $07
+	text	"REM MIN"
+	.byte	>DROP_ADDR, <DROP_ADDR, $04
+	text	"DROP"
+	.byte	>HELP_ADDR, <HELP_ADDR, $14
+	text	"<>SONG A:PLAY B:STOP"
 .ifdef VRC6
-	.byte	$21, $ea, $03, $63, $64, $65
+	.byte	$21, $ea, $03, $8d, $8e, $8f
 	.byte	$21, $f6, $01, $28
 	.byte	$21, $f7, $84, $29
 .endif
 .ifdef VRC7
-	.byte	$21, $ea, $03, $76, $77, $78
+	.byte	$21, $ea, $03, $9e, $9f, $a0
 	.byte	$21, $f6, $01, $28
 	.byte	$21, $f7, $84, $29
 .endif
 .ifdef MMC5
-	.byte	$21, $ea, $04, $66, $67, $68, $69
+	.byte	$21, $ea, $04, $90, $91, $92, $93
 	.byte	$21, $f6, $01, $28
 	.byte	$21, $f7, $84, $29
 .endif
 .ifdef SS5B
-	.byte	$21, $ea, $04, $6a, $6b, $6c, $6d
+	.byte	$21, $ea, $04, $94, $95, $96, $97
 	.byte	$21, $f6, $01, $28
 	.byte	$21, $f7, $84, $29
 .endif
 .ifdef N163
-	.byte	$21, $ea, $03, $73, $74, $75
+	.byte	$21, $ea, $03, $9b, $9c, $9d
 	.byte	$21, $f6, $01, $28
 	.byte	$21, $f7, $84, $29
 .endif
 .ifdef FDS
-	.byte	$21, $ea, $03, $70, $71, $72
+	.byte	$21, $ea, $03, $98, $99, $9a
 	.byte	$21, $f6, $01, $28
 	.byte	$21, $f7, $84, $29
 .endif
@@ -1520,13 +1643,16 @@ init_background:
 
 init_attributes:
 	.byte	$23, $c0, $88, $00
-	.byte	$23, $c8, $9a, $55
+	.byte	$23, $c8, $88, $50		;4-5行目はパレット0（ヘッダ）、6-7行目はパレット1
+	.byte	$23, $d0, $92, $55
 	.byte	$23, $e2, $01, $95
 	.byte	$23, $e3, $84, $a5
 	.byte	$23, $e7, $83, $55
 	.byte	$23, $ea, $01, $99
 	.byte	$23, $eb, $84, $aa
-	.byte	$23, $ef, $89, $55
+	.byte	$23, $ef, $81, $55
+	.byte	$23, $f0, $88, $05		;24-25行目はパレット1、26-27行目はパレット0（フッタ）
+	.byte	$23, $f8, $88, $00
 	.byte	0
 
 .proc dsp_init
@@ -1539,13 +1665,6 @@ init_attributes:
 		lda #0
 		sta DspN163Phase
 .endif
-		lda #$30
-		sta __c
-		sta __cc
-		sta __s
-		sta __ss
-		sta __m
-		sta __mm
 		lda #$02
 		sta PDpcmAddr + 0
 		sta PDpcmAddr + 1
@@ -1582,6 +1701,20 @@ init_attributes:
 		ldx #<init_background
 		lda #>init_background
 		jsr init_ppu_blocks
+		;曲名（コンパイラが英大文字と記号に変換済み）
+		lda #>TITLE_ADDR
+		sta $2006
+		lda #<TITLE_ADDR
+		sta $2006
+		ldx #0
+	title:
+		lda DspTitle, x
+		clc
+		adc #TILE_FONT
+		sta $2007
+		inx
+		cpx #TITLE_WIDTH
+		bcc title
 		lda #$3f
 		sta $2006
 		lda #$00
@@ -1618,14 +1751,14 @@ init_attributes:
 		
 		;ch3
 		;ch4
-		lda #$5f
+		lda #TILE_MARK_RULER
 		sta CH4KEY + 1
 		lda #YPOS4
 		ldy #<(CH4VOL1 - DMA)
 		jsr init_vol_bar
 		
 		;ch5
-		lda #$5f
+		lda #TILE_MARK_RULER
 		sta CH5KEY + 1
 		
 		;cpu
@@ -1740,13 +1873,87 @@ init_attributes:
 		sta CpuFrameL
 		sta CpuFrameH
 		store_display CpuBar, 1, $08
-		lda #$30
+		lda #TILE_0
 		sta CpuL1
 		sta CpuL2
 		sta CpuH1
 		sta CpuH2
 		lda #88
 		sta CPUREM + 3
+		;処理落ちしたフレームは空き時間0として最小値に含める
+		lda MinSkip
+		bne @done
+		lda #0
+		tax
+		jmp dsp_main::end_min
+	@done:
+		rts
+.endproc
+
+
+; A: song number (0-based). Show "song/count" and restart the play time, the
+; drop counter and the minimum remaining CPU time. The caller sets DspPlaying
+; after the driver has accepted the song.
+.proc dsp_song_start
+		ldx #0
+		stx DspPlaying			;リセット中はNMIで時間を進めない
+		clc
+		adc #1
+		jsr put_dec3
+		lda #TILE_SLASH
+		sta SongText + 3
+		lda DspSongCount
+		ldx #4
+		jsr put_dec3
+		lda #TILE_0
+		ldx #__mm - __c
+	:	sta __c, x
+		dex
+		bpl :-
+		lda #0
+		sta DropCtr
+		jsr update_drop_text
+		lda #$ff
+		sta MinL
+		sta MinH
+		lda #TILE_MINUS
+		sta MinL1
+		sta MinL2
+		sta MinH1
+		sta MinH2
+		;開始したフレームと次のフレームは曲の初期化の時間を含むため除く
+		lda #2
+		sta MinSkip
+		lda DspDirty + 1
+		ora #$30
+		sta DspDirty + 1
+		rts
+.endproc
+
+
+; A: 0-255. Write three decimal digit tiles to SongText + X.
+.proc put_dec3
+		ldy #TILE_0 - 1
+	@hundreds:
+		iny
+		sec
+		sbc #100
+		bcs @hundreds
+		adc #100
+		pha
+		tya
+		sta SongText, x
+		pla
+		ldy #TILE_0 - 1
+	@tens:
+		iny
+		sec
+		sbc #10
+		bcs @tens
+		adc #10 + TILE_0
+		sta SongText + 2, x
+		tya
+		sta SongText + 1, x
 		rts
 .endproc
 
@@ -2227,14 +2434,14 @@ init_attributes:
 
 ;ノートナンバーを位置に変換するテーブル
 HexDigits:
-	.byte	"0123456789", $3a, $3b, $3c, $3d, $3e, $3f
+	text	"0123456789ABCDEF"
 
 posmap:
 	.byte	$00, $01, $03, $04, $06, $09, $0A, $0C, $0D, $0F, $10, $12
 
 ;ノートナンバーを文字に変換するテーブル
 charmap:
-	.byte	$3c, $3c, $3d, $3d, $3e, $3f, $3f, $40, $40, $3a, $3a, $3b
+	text	"CCDDEFFGGAAB"
 
 ;半音判別用のテーブル
 halftone:

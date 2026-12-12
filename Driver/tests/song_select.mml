@@ -1,0 +1,37 @@
+#Title		"dsp test"
+#TimeBase	96
+
+// Pulse 1 plays only octave 3 in song 1 and only octave 6 in song 2, so the
+// test can tell from the pitch which song's data is playing.
+
+// Called inside a loop: a song switch here leaves the loop and subroutine depth in use.
+\0 { o3 c+cc+r }
+
+// Returns from a loop with ':' inside the subroutine.
+\1 { o6 [2 cd : ef] g }
+
+Music0
+{
+Track0,0
+t150 l16 v12
+L [8 \0]
+
+Track1,2
+l4 o3
+L cegc
+}
+
+Music1
+{
+Track0,0
+t150 l16 v12
+L \1
+}
+
+// Ends without a loop: the play time stops.
+Music2
+{
+Track0,0
+t150 l8 v12 o4
+cdef
+}

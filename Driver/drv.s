@@ -15,6 +15,7 @@
 .export		drv_init
 .export		drv_sndreq
 .export		DrvBankedMode
+.export		HEnvReg
 .ifdef N163
 .export		N163ChCount
 .export		N163WaveLenReg
