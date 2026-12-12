@@ -171,6 +171,29 @@ namespace
     }
 }
 
+std::vector<unsigned char> FileWriter::loadDpcmData(int capacity, bool padToCapacity) const
+{
+    const int end = dpcmlist.empty() ? dpcmoffset :
+        dpcmlist.rbegin()->second.offset + dpcmlist.rbegin()->second.size;
+    if (end > capacity)
+    {
+        std::cerr << "DPCM layout requires " << end << " bytes, maximum is " << capacity << " bytes." << std::endl;
+        exit(1);
+    }
+
+    std::vector<unsigned char> data(padToCapacity ? capacity : end, 0);
+    for (const auto& [num, file] : dpcmlist)
+    {
+        std::ifstream input(std::filesystem::path(file.path), std::ios::binary);
+        if (!input.read(reinterpret_cast<char*>(data.data() + file.offset), file.size))
+        {
+            std::cerr << "Failed to read DPCM #" << num << "." << std::endl;
+            exit(1);
+        }
+    }
+    return data;
+}
+
 FileWriter::FileWriter()
 {
 
@@ -346,7 +369,6 @@ void FileWriter::writeFds()
 
     const int fdssidesize = 65500;
     const int dpcmaddr = 0xc000;
-    const int dpcmend = 0xdffa;
     const int prgaddr = 0x6000;
     const int chraddr = 0x0000;
     const int vecaddr = 0xdffa;
@@ -383,44 +405,7 @@ void FileWriter::writeFds()
     auto chrdata = readFile(chr);
     auto vecdata = readFile(vec);
 
-    std::vector<unsigned char> dpcmdata;
-
-    std::ifstream ifsd;
-    int dpcmsize = 0;
-    char c;
-
-    for (const auto& [n, file] : dpcmlist)
-    {
-        dpcmsize += file.size;
-    }
-
-    if (dpcmaddr + dpcmsize + dpcmoffset > dpcmend)
-    {
-        std::cerr << "DPCM data size has reached maximum." << std::endl;
-        std::cerr << "DPCM data : " << dpcmsize << " bytes, Max : " << dpcmend - dpcmoffset - dpcmaddr << " bytes" << std::endl;
-        exit(1);
-    }
-
-    for (const auto& [n, file] : dpcmlist)
-    {
-        ifsd.open(std::filesystem::path(file.path), std::ifstream::binary);
-
-        for (int i = 0; i < file.size; i++)
-        {
-            if (ifsd)
-            {
-                ifsd.read(&c, sizeof(char));
-                dpcmdata.push_back((unsigned char)c);
-            }
-            else
-            {
-                std::cerr << "Faild to read DPCM file." << std::endl;
-                exit(1);
-            }
-        }
-
-        ifsd.close();
-    }
+    const auto dpcmdata = loadDpcmData(vecaddr - dpcmaddr);
 
     std::vector<unsigned char> prgdata;
     prgdata.insert(prgdata.end(), drvdata.begin(), drvdata.end());
@@ -438,19 +423,7 @@ void FileWriter::writeFds()
         prgdata.push_back(0);
     }
 
-    prgdata.insert(prgdata.end(), dpcmdata.begin(), dpcmdata.end());
-
-    if (prgaddr + prgdata.size() > vecaddr)
-    {
-        std::cerr << "DPCM data size has reached maximum." << std::endl;
-        std::cerr << "DPCM data : " << dpcmsize << " bytes, Max : " << vecaddr - dpcmoffset - dpcmaddr << " bytes" << std::endl;
-        exit(1);
-    }
-
-    while (prgaddr + prgdata.size() < vecaddr)
-    {
-        prgdata.push_back(0);
-    }
+    prgdata.insert(prgdata.end(), dpcmdata.begin() + dpcmoffset, dpcmdata.end());
 
     prgdata.insert(prgdata.end(), vecdata.begin(), vecdata.end());
 
@@ -668,7 +641,7 @@ void FileWriter::writeNes()
     char c;
     int nesheadsize = 0x10;
     size_t dpcmaddr = 0x4000 + nesheadsize;
-    size_t dpcmend = 0x7eb0 + nesheadsize;
+    constexpr int dpcmCapacityFlat = 0x7eb0 - 0x4000;
 
     if (expdevice & Expdev::VRC6)
     {
@@ -878,29 +851,6 @@ void FileWriter::writeNes()
                 musicbanks.push_back(makeMusicBanks(i));
             }
         }
-
-        auto loadDpcmData = [&](int capacity)
-        {
-            std::vector<unsigned char> dpcmdata(capacity, 0);
-            int dpcmpos = dpcmoffset;
-            for (const auto& [n, file] : dpcmlist)
-            {
-                if (dpcmpos + file.size > capacity)
-                {
-                    std::cerr << "DPCM data size has reached maximum." << std::endl;
-                    exit(1);
-                }
-                std::ifstream dpcmifs(std::filesystem::path(file.path), std::ifstream::binary);
-                dpcmifs.read(reinterpret_cast<char*>(dpcmdata.data() + dpcmpos), file.size);
-                if (!dpcmifs)
-                {
-                    std::cerr << "Faild to read DPCM file." << std::endl;
-                    exit(1);
-                }
-                dpcmpos += file.size;
-            }
-            return dpcmdata;
-        };
 
         auto writeBank = [&](const std::vector<unsigned char>& bank)
         {
@@ -1204,55 +1154,8 @@ void FileWriter::writeNes()
         }
     }
 
-    int dpcmsize = 0;
-    std::ifstream ifsd;
-
-    for (const auto& [n, file] : dpcmlist)
-    {
-        dpcmsize += file.size;
-    }
-
-    if (dpcmaddr + dpcmsize + dpcmoffset > dpcmend)
-    {
-        std::cerr << "DPCM data size has reached maximum." << std::endl;
-        std::cerr << "DPCM data : " << dpcmsize << " bytes, Max : " << dpcmend - dpcmoffset - dpcmaddr << " bytes" << std::endl;
-        exit(1);
-    }
-
-    for (const auto& [n, file] : dpcmlist)
-    {
-        ifsd.open(std::filesystem::path(file.path), std::ifstream::binary);
-
-        for (int i = 0; i < file.size; i++)
-        {
-            if (ifsd && ofs)
-            {
-                ifsd.read(&c, sizeof(char));
-                ofs.write(&c, sizeof(char));
-            }
-            else
-            {
-                std::cerr << "Faild to write file." << std::endl;
-                exit(1);
-            }
-        }
-
-        ifsd.close();
-    }
-
-    c = 0;
-    for (size_t i = dpcmaddr + dpcmsize; i < dpcmend; i++)
-    {
-        if (ofs)
-        {
-            ofs.write(&c, sizeof(char));
-        }
-        else
-        {
-            std::cerr << "Faild to write file." << std::endl;
-            exit(1);
-        }
-    }
+    const auto dpcmdata = loadDpcmData(dpcmCapacityFlat);
+    ofs.write(reinterpret_cast<const char*>(dpcmdata.data() + dpcmoffset), dpcmdata.size() - dpcmoffset);
 
     std::ifstream ifsc;
     ifsc.open(data, std::ifstream::in | std::ifstream::binary);
@@ -1298,7 +1201,6 @@ void FileWriter::createNsf()
     const int musicbanksize = 0x2000;
     const int dpcmbanksize = 0x4000;
 
-    char c;
 
     nsfhead[0x06] = musicnum; // 曲数
     nsfhead[0x07] = startIndex + 1; // 最初に再生する曲（1から）
@@ -1738,55 +1640,6 @@ void FileWriter::createNsf()
         }
     }
 
-    std::ifstream ifsd;
-    int dpcmsize = 0;
-
-    for (const auto& [n, file] : dpcmlist)
-    {
-        dpcmsize += file.size;
-    }
-
-    if (dpcmsize + dpcmoffset > dpcmbanksize)
-    {
-        std::cerr << "DPCM data size has reached maximum." << std::endl;
-        std::cerr << "DPCM data : " << dpcmsize << " bytes, Max : " << dpcmbanksize - dpcmoffset << " bytes" << std::endl;
-        exit(1);
-    }
-
-    for (int i = 0; i < dpcmoffset; i++)
-    {
-        if (ofs)
-        {
-            c = 0;
-            ofs.write(&c, sizeof(char));
-        }
-        else
-        {
-            std::cerr << "Faild to write file." << std::endl;
-            exit(1);
-        }
-    }
-
-    for (const auto& [n, file] : dpcmlist)
-    {
-        ifsd.open(std::filesystem::path(file.path), std::ifstream::binary);
-
-        for (int i = 0; i < file.size; i++)
-        {
-            if (ifsd && ofs)
-            {
-                ifsd.read(&c, sizeof(char));
-                ofs.write(&c, sizeof(char));
-            }
-            else
-            {
-                std::cerr << "Faild to write file." << std::endl;
-                exit(1);
-            }
-        }
-
-        ifsd.close();
-    }
-
+    writeBank(loadDpcmData(dpcmbanksize, false));
     ofs.close();
 }

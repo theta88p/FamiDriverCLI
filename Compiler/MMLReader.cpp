@@ -758,7 +758,17 @@ void MMLReader::readDifinitions()
                 skipSpace();
                 if (getMultiDigit(n))
                 {
-                    dpcmoffset = n - 0xc000;
+                    if (n < 0xc000 || n > 0xffc0 || n % 64 != 0)
+                    {
+                        std::cerr << "Line " << linenum << " : OffsetPCM must be a 64-byte boundary from $C000 to $FFC0." << std::endl;
+                        exit(1);
+                    }
+                    const int newOffset = n - 0xc000;
+                    for (auto& [num, dpcm] : dpcmlist)
+                    {
+                        dpcm.offset += newOffset - dpcmoffset;
+                    }
+                    dpcmoffset = newOffset;
                 }
             }
             else if (isNextStr("offsetv"))
@@ -922,12 +932,19 @@ void MMLReader::readDifinitions()
 
                                             for (auto& [num, dpcm] : dpcmlist)
                                             {
-                                                int size = (int)Utils::GetFileSize(dpcm.path);
+                                                const auto fileSize = Utils::GetFileSize(dpcm.path);
+                                                if (fileSize > 0x4000 - offset)
+                                                {
+                                                    std::cerr << "Line " << linenum << " : DPCM #" << num << " exceeds $FFFF." << std::endl;
+                                                    exit(1);
+                                                }
+                                                const int size = static_cast<int>(fileSize);
                                                 if (size > 0)
                                                 {
                                                     dpcm.offset = offset;
                                                     dpcm.size = size;
-                                                    offset += size;
+                                                    // DMC start addresses are encoded in 64-byte units.
+                                                    offset += (size + 63) & ~63;
                                                 }
                                                 else
                                                 {
