@@ -1413,9 +1413,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		adc #MAX_TRACK
 		sta LoopDepth, x
 		tay
-		lda LoopN, y
-		clc
-		adc #1
+		lda #1				;曲の切り替えで残った値に足さないよう、加算せず1にする
 		sta LoopN, y
 		lda Ptr_L, x
 		sta LoopAddr_L, y
