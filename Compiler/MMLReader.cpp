@@ -3839,6 +3839,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                             {
                                 shape = n;
                                 data.push_back(HW_ENV);
+                                data.push_back(0x01);   //有効。続けて周期の下位・上位と形状
                                 data.push_back(0xff & rate);
                                 data.push_back((rate >> 8) & 0xff);
                                 data.push_back(0xf & shape);

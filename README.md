@@ -105,7 +105,7 @@ v|Specify absolute track volume (0～15)
 v+-|Specify relative track volume (-15～+15)
 @d|Detune
 hs|Hardware sweep (Arguments are rate, direction, amount)
-he|Hardware envelope (Arguments are rate, loop or not)
+he|Hardware envelope (Arguments are rate, loop or not. SS5B: period 0～65535, shape 0～15; he* turns it off)
 s|Software sweep (Arguments are starting pitch, ending pitch, delay, speed; pitch difference: -64～63, speed: -7～-1 or 1～7)
 s*|Stop software sweep
 \ |Subroutine

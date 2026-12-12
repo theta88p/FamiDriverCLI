@@ -73,8 +73,8 @@ namespace
 		case TONE:
 			return device == DEV_2A03_DPCM ? 5 : 2;
 		case HW_ENV:
-			// SS5B: e* is 2 bytes, e<rate>,<shape> is 4 (as the compiler writes them).
-			return device >= DEV_SS5B_SQR1 && device <= DEV_SS5B_SQR3 && data.at(pc + 1) != 0 ? 4 : 2;
+			// SS5B: e* is 2 bytes; e<rate>,<shape> is 5 (flag, rate low and high, shape).
+			return device >= DEV_SS5B_SQR1 && device <= DEV_SS5B_SQR3 && data.at(pc + 1) != 0 ? 5 : 2;
 		case SW_SWEEP: case SUBROUTINE: case FDS_MOD_FREQ:
 			return 3;
 		case TEMPO: case VOLUME_ENV: case FREQ_ENV: case NOTE_ENV: case TONE_ENV: case MEM_WRITE:

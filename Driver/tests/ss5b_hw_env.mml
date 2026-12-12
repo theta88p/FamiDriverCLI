@@ -1,0 +1,12 @@
+#Title		"ss5b env test"
+#TimeBase	96
+#ExpDevice	SS5B
+
+// Sunsoft 5B hardware envelope: he<period>,<shape> turns it on and he* off.
+// The notes around both commands must all play, to the end of the song.
+Music0
+{
+Track0,10
+t150 v12 o4 l8
+c d he300,10 e f he* g a b >c
+}

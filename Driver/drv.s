@@ -1268,12 +1268,12 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		tax
 		ldy #1
 		lda (Work), y
-		sta SS5BHWEnv, x
+		sta SS5BHWEnv, x	;0なら無効（2バイト）、1なら有効で周期の下位・上位と形状が続く（5バイト）
+		ldx ProcTr
+		cmp #0
 		bne @E
-		ldx ProcTr
-		rts
+		jmp addptr2
 	@E:
-		ldx ProcTr
 		lda #$0b
 		sta $c000
 		ldy #2
@@ -1289,7 +1289,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldy #4
 		lda (Work), y
 		sta $e000
-		jsr addptr5
+		jmp addptr5
 	@N:
 .endif
 		ldy #1
