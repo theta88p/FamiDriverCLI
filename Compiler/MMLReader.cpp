@@ -1575,6 +1575,9 @@ void MMLReader::readSubRoutine(int& subsize)
                         sd.num = n;
                         sd.addr = totalpos + subsize;
                         sd.tone = tone;
+                        sd.ticks = lastSubTicks;
+                        sd.idealNum = lastSubIdeal.num;
+                        sd.idealDen = lastSubIdeal.den;
                         trbody.push_back(LOOP_MID_END);    //ループ途中終了コードで戻る
                         sd.data = trbody;
                         subdata[n] = sd;
@@ -2240,8 +2243,23 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
     int volume = 15;
     int octave = 4;
     int grace = 0;
-    long long lengthError = 0;
-    long long lengthErrorScale = 192;
+    // Timing at a loop start and at its ':' (fraction carried, ticks played,
+    // and the last note before ':').
+    struct LoopTiming
+    {
+        int count = 0;
+        TickFraction startFraction;
+        long long startTicks = 0;
+        bool hasBreak = false;
+        TickFraction breakFraction;
+        long long breakTicks = 0;
+        NoteRef breakNote;
+    };
+    LengthTiming timing;
+    std::vector<LoopTiming> loopTimings;
+    bool hasForever = false;
+    TickFraction foreverFraction;
+    long long foreverTicks = 0;
     int loopmid_volume = 15;
 	int loopmid_octave = 4;
     int loopmid_tone = 0;
@@ -2452,6 +2470,21 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             insertpos += 2;
         }
         data.insert(insertpos, defaults.begin(), defaults.end());
+    };
+
+    // Each pass of the L loop plays the same bytes: round one pass to whole
+    // ticks, as for a finite loop. Call before anything is inserted at the
+    // start of the track data.
+    auto finishTrackTiming = [&]()
+    {
+        if (hasForever)
+        {
+            long long ticks = timing.ticks - foreverTicks;
+            roundPass(data, timing.lastNote, timing.fraction - foreverFraction + TickFraction(ticks), ticks);
+        }
+        timing = LengthTiming{};
+        loopTimings.clear();
+        hasForever = false;
     };
 
     int n163WaveSetup = -1;
@@ -2767,7 +2800,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 if (map.commands.count(REST_DEFLEN))   //休符コマンドが入っていた場合
                 {
                     skipSpace();
-                    calcLength(REST_DEFLEN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
+                    calcLength(REST_DEFLEN, data, grace, 0, timing, deflenIsFrames, preserveDefaultRest);
                 }
                 else
                 {
@@ -2787,7 +2820,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
 
                     checkNoteRange(newNN);
                     skipSpace();
-                    calcLength(newNN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
+                    calcLength(newNN, data, grace, 0, timing, deflenIsFrames);
                 }
             }
             else
@@ -2822,7 +2855,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         prevnotes.pop();
                     }
 
-                    calcLength(nn, data, grace, pdlen, lengthError, lengthErrorScale, deflenIsFrames);
+                    calcLength(nn, data, grace, pdlen, timing, deflenIsFrames);
 
                     if (pdvol < 0)
                     {
@@ -2868,7 +2901,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 }
                 else
                 {
-                    calcLength(nn, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames);
+                    calcLength(nn, data, grace, 0, timing, deflenIsFrames);
                 }
                 prevnotes.push(nn);
             }
@@ -2889,7 +2922,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     prevnotes.pop();
                 }
 
-                calcLength(REST_DEFLEN, data, grace, pdlen, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
+                calcLength(REST_DEFLEN, data, grace, pdlen, timing, deflenIsFrames, preserveDefaultRest);
 
                 if (pdvol > 0)
                 {
@@ -2931,7 +2964,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             }
             else
             {
-                calcLength(REST_DEFLEN, data, grace, 0, lengthError, lengthErrorScale, deflenIsFrames, preserveDefaultRest);
+                calcLength(REST_DEFLEN, data, grace, 0, timing, deflenIsFrames, preserveDefaultRest);
             }
             prevnotes.push(REST_DEFLEN);
             break;
@@ -2948,6 +2981,13 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 data.push_back(n);
                 loopDepth++;
                 isLooped = true;
+
+                LoopTiming loop;
+                loop.count = (std::max)(n, 1);
+                loop.startFraction = timing.fraction;
+                loop.startTicks = timing.ticks;
+                loopTimings.push_back(loop);
+                timing.lastNote = NoteRef{};
             }
             break;
         case ']':   //ループ終了
@@ -2959,6 +2999,51 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             data.push_back(LOOP_END);
             loopDepth--;
             isLooped = false;
+            {
+                // The body was compiled once with the fraction carried in
+                // source order, but plays count times. Round each repeated
+                // part (before and after ':') to whole ticks per pass, then
+                // carry what the whole loop is off from its ideal length to
+                // the following notes, so the error does not grow with the
+                // count.
+                const LoopTiming loop = loopTimings.back();
+                loopTimings.pop_back();
+                const long long count = loop.count;
+                long long first = 0;
+                long long second = 0;
+                TickFraction firstIdeal;
+                TickFraction secondIdeal;
+                if (loop.hasBreak)
+                {
+                    first = loop.breakTicks - loop.startTicks;
+                    firstIdeal = loop.breakFraction - loop.startFraction + TickFraction(first);
+                    second = timing.ticks - loop.breakTicks;
+                    secondIdeal = timing.fraction - loop.breakFraction + TickFraction(second);
+                    // The part after ':' comes later in the data: adjust it
+                    // first, since an inserted length byte moves what follows.
+                    if (count >= 3)
+                    {
+                        roundPass(data, timing.lastNote, secondIdeal, second);
+                    }
+                    if (count >= 2)
+                    {
+                        roundPass(data, loop.breakNote, firstIdeal, first);
+                    }
+                }
+                else
+                {
+                    first = timing.ticks - loop.startTicks;
+                    firstIdeal = timing.fraction - loop.startFraction + TickFraction(first);
+                    if (count >= 2)
+                    {
+                        roundPass(data, timing.lastNote, firstIdeal, first);
+                    }
+                }
+                const long long played = count * first + (count - 1) * second;
+                timing.fraction = loop.startFraction + firstIdeal * count + secondIdeal * (count - 1) - TickFraction(played);
+                timing.ticks = loop.startTicks + played;
+                timing.lastNote = NoteRef{};
+            }
             if (isLoopedMid)
             {
                 //ループ途中終了時のパラメータを戻す
@@ -2976,6 +3061,15 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             }
             data.push_back(LOOP_MID_END);
 			isLoopedMid = true;
+            if (!loopTimings.back().hasBreak)
+            {
+                auto& loop = loopTimings.back();
+                loop.hasBreak = true;
+                loop.breakFraction = timing.fraction;
+                loop.breakTicks = timing.ticks;
+                loop.breakNote = timing.lastNote;
+            }
+            timing.lastNote = NoteRef{};
             //ループ途中終了時のパラメータを保存
 			loopmid_volume = volume;
 			loopmid_octave = octave;
@@ -3454,6 +3548,11 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             break;
         case 'L':   //無限ループ
             data.push_back(INF_LOOP);
+            // Inside a finite loop the L pass is not one repeated part: leave it unrounded.
+            hasForever = loopTimings.empty();
+            foreverFraction = timing.fraction;
+            foreverTicks = timing.ticks;
+            timing.lastNote = NoteRef{};
             break;
         case '!':   //途中から再生の開始位置
             data.push_back(START_MARK);
@@ -3584,6 +3683,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
 
                         usePDelay = false;  //疑似ディレイもリセット
 
+                        finishTrackTiming();
                         setDpcmDefault();
                         setFdsDefaults();
                         data.push_back(TRACK_END);    //終了コード
@@ -3592,8 +3692,6 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         data.clear();
                         deflen = 4;
                         deflenIsFrames = false;
-                        lengthError = 0;
-                        lengthErrorScale = 192;
                         dpcmToneSpecified = false;
                         dpcmDefaultRequired = false;
                         fdsToneSpecified = false;
@@ -3992,6 +4090,11 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     data.push_back((subdata[n].addr & 0xff00) >> 8);
                     isLooped = true;
 					tone = subdata[n].tone;
+                    // The call plays the subroutine's rounded ticks; carry its error.
+                    const auto& sub = subdata[n];
+                    timing.ticks += sub.ticks;
+                    timing.fraction += TickFraction(sub.idealNum, sub.idealDen) - TickFraction(sub.ticks);
+                    timing.lastNote = NoteRef{};
                 }
             }
             break;
@@ -4006,6 +4109,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 if (isTrack)
                 {
                     isTrack = false;
+                    finishTrackTiming();
                     setDpcmDefault();
                     setFdsDefaults();
                     data.push_back(TRACK_END);    //終了コード
@@ -4038,6 +4142,11 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             }
             else //トラックヘッダがない＝サブルーチンの場合
             {
+                // Each call plays the same bytes: round one call to whole ticks,
+                // as for a finite loop, and keep its ideal length for the callers.
+                lastSubIdeal = timing.fraction + TickFraction(timing.ticks);
+                lastSubTicks = timing.ticks;
+                roundPass(data, timing.lastNote, lastSubIdeal, lastSubTicks);
                 trbody.insert(trbody.end(), data.begin(), data.end());
             }
             return; //1曲ずつ読むのでここでreturnする
@@ -4457,7 +4566,7 @@ bool MMLReader::getByte(int& res)
 
 
 void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prevGrace, int shorten,
-    long long& lengthError, long long& lengthErrorScale, bool deflenIsFrames, bool preserveDefaultRest)
+    LengthTiming& timing, bool deflenIsFrames, bool preserveDefaultRest)
 {
     char c;
     int n = 0;
@@ -4476,18 +4585,13 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
         int length = timebase / denominator;
         int remainder = timebase % denominator;
 
-        // Extend the common scale when dots introduce denominators such as
-        // 128 or 256, which do not divide the base scale of 192.
-        long long commonScale = std::lcm(lengthErrorScale, static_cast<long long>(denominator));
-        lengthError *= commonScale / lengthErrorScale;
-        lengthError += remainder * (commonScale / denominator);
-        lengthCorrection += static_cast<int>(lengthError / commonScale);
-        lengthError %= commonScale;
-        lengthErrorScale = commonScale;
-
-        long long divisor = std::gcd(lengthError, lengthErrorScale);
-        lengthError /= divisor;
-        lengthErrorScale /= divisor;
+        // Carry the fractional part in source order. The carried fraction may
+        // be negative after a loop or subroutine call that played longer than
+        // its ideal length; flooring then shortens this note instead.
+        timing.fraction += TickFraction(remainder, denominator);
+        long long whole = timing.fraction.floor();
+        lengthCorrection += static_cast<int>(whole);
+        timing.fraction -= TickFraction(whole);
 
         return length;
     };
@@ -4668,10 +4772,15 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
     if (frames == 0 && !framelen && !deflenIsFrames)
     {
         int defaultLength = calcNthLength(deflen);
-        if (lengthCorrection > 0)
+        if (lengthCorrection != 0)
         {
             frames = defaultLength;
         }
+    }
+    if (frames != 0 && frames + lengthCorrection < 1)
+    {
+        std::cerr << "Line " << linenum << " : Note length is shorter than one tick after the timing correction of the preceding loop or subroutine. Increase #Timebase." << std::endl;
+        exit(1);
     }
     frames += lengthCorrection;
 
@@ -4719,6 +4828,18 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
         }
     }
 
+    // Record what this note plays for loop/subroutine/L rounding. A pseudo
+    // delay echo plays timebase / shorten after the shortened note.
+    const int defaultTicks = deflenIsFrames ? deflen : (std::max)(1, timebase / deflen);
+    timing.ticks += (frames > 0 ? frames : defaultTicks) + (shorten > 0 ? timebase / shorten : 0);
+    timing.lastNote = NoteRef{};
+    if (!grace)
+    {
+        // A grace note's length is subtracted from the next note, so only
+        // a normal note may be adjusted.
+        timing.lastNote.defaultTicks = defaultTicks;
+    }
+
     if (frames > 0)
     {
         if (grace)
@@ -4728,6 +4849,10 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
         //音長付きノート
         while (true)
         {
+            if (!grace)
+            {
+                timing.lastNote.pos = data.size();
+            }
             data.push_back(cmd + 0x80);
             if (frames > 0xff) // 1バイト超えたら分割
             {
@@ -4744,8 +4869,50 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
     }
     else
     {
+        if (!grace)
+        {
+            timing.lastNote.pos = data.size();
+        }
         data.push_back(cmd);
     }
+}
+
+
+// Rounds one pass of a repeated part (loop, subroutine or L loop) to the
+// nearest whole tick by adjusting its last note, if that note is in the part
+// and the adjusted length still fits one length byte. A note without a length
+// byte gets one inserted; positions recorded after it are no longer valid.
+void MMLReader::roundPass(std::vector<unsigned char>& data, const NoteRef& note, const TickFraction& ideal, long long& ticks)
+{
+    if (note.pos == NoteRef::none)
+    {
+        return;
+    }
+
+    const long long target = (ideal + TickFraction(1, 2)).floor();
+    const long long delta = target - ticks;
+    if (delta == 0)
+    {
+        return;
+    }
+
+    const bool hasLength = (data[note.pos] & 0x80) != 0;
+    const long long amount = (hasLength ? data[note.pos + 1] : note.defaultTicks) + delta;
+    if (amount < 1 || amount > 0xff)
+    {
+        return;
+    }
+
+    if (hasLength)
+    {
+        data[note.pos + 1] = static_cast<unsigned char>(amount);
+    }
+    else
+    {
+        data[note.pos] += 0x80;
+        data.insert(data.begin() + note.pos + 1, static_cast<unsigned char>(amount));
+    }
+    ticks = target;
 }
 
 

@@ -100,6 +100,71 @@ struct StartOption
 	int music = 0;
 };
 
+// tickの端数を表す有理数（分母は常に正で約分済み）
+struct TickFraction
+{
+	long long num = 0;
+	long long den = 1;
+
+	TickFraction() = default;
+	TickFraction(long long n, long long d = 1) : num(n), den(d) { normalize(); }
+
+	void normalize()
+	{
+		if (den < 0)
+		{
+			num = -num;
+			den = -den;
+		}
+		long long divisor = std::gcd(num, den);
+		if (divisor > 1)
+		{
+			num /= divisor;
+			den /= divisor;
+		}
+	}
+
+	// 以下の最大の整数
+	long long floor() const
+	{
+		return num >= 0 ? num / den : -((-num + den - 1) / den);
+	}
+
+	TickFraction& operator+=(const TickFraction& right)
+	{
+		long long common = std::lcm(den, right.den);
+		num = num * (common / den) + right.num * (common / right.den);
+		den = common;
+		normalize();
+		return *this;
+	}
+
+	TickFraction& operator-=(const TickFraction& right)
+	{
+		return *this += TickFraction(-right.num, right.den);
+	}
+
+	friend TickFraction operator+(TickFraction left, const TickFraction& right) { return left += right; }
+	friend TickFraction operator-(TickFraction left, const TickFraction& right) { return left -= right; }
+	friend TickFraction operator*(const TickFraction& left, long long right) { return TickFraction(left.num * right, left.den); }
+};
+
+// ループ・サブルーチン・Lの1周分を丸めるときに長さを書き換える音符
+struct NoteRef
+{
+	static constexpr size_t none = static_cast<size_t>(-1);
+	size_t pos = none;		// 最後の分割のコマンド位置（音長付きなら次のバイトが音長）
+	int defaultTicks = 0;	// 音長なしで出力したときのデフォルト音長
+};
+
+// 音長の誤差補正に使う、トラックの進行状況
+struct LengthTiming
+{
+	TickFraction fraction;	// 理想の長さから実際に鳴らしたtick数を引いた値。次の音符へ繰り越す
+	long long ticks = 0;	// 鳴らしたtick数（ループとサブルーチン呼び出しは全周分）
+	NoteRef lastNote;		// 直近のループ／呼び出し境界以降で最後の音符
+};
+
 enum Expdev
 {
 	VRC6 = 1,
@@ -143,6 +208,8 @@ private:
 	std::map<int, int> fdsModSlots;	// @fdsmの番号→詰めた格納位置
 	std::map<int, int> songTimebase;	// 曲番号→その曲の#timebase
 	bool startMarked = false;			// MMLに!があった
+	long long lastSubTicks = 0;			// 直前に読んだサブルーチン1回分のtick数
+	TickFraction lastSubIdeal;			// 直前に読んだサブルーチン1回分の理想の長さ
 
 	static constexpr int FDS_WAVE_COUNT = 16;			// ドライバは音色番号の下位4bitで波形を選ぶ
 	static constexpr size_t FDS_WAVE_SIZE = 64;
@@ -165,7 +232,8 @@ private:
 	bool getStrInQuote(std::string& str);
 	bool getByte(int& h);
 	void calcLength(char cmd, std::vector<unsigned char>& data, int& grace, int shorten,
-		long long& lengthError, long long& lengthErrorScale, bool deflenIsFrames, bool preserveDefaultRest = false);
+		LengthTiming& timing, bool deflenIsFrames, bool preserveDefaultRest = false);
+	static void roundPass(std::vector<unsigned char>& data, const NoteRef& note, const TickFraction& ideal, long long& ticks);
 	void pushEnvAssign(std::vector<unsigned char>& data, std::map<int, EnvData>& envdatalist, int envtype, int envnum, int delay, bool ismap, int offset);
 	void getAndPushEnvAssign(std::vector<unsigned char>& data, std::map<int, EnvData>& envdatalist, int envtype, int offset);
 	void makeLengthTbl(std::vector<unsigned char> &tbl);

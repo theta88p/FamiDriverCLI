@@ -60,7 +60,7 @@ command|description
 #Title|||
 #Artist|||
 #Copyright|||
-#Timebase|Number of frames per bar. Write it again before a Music to change it for that song: each Music and subroutine uses the last one before it. It can not be written inside `{ }`.|
+#Timebase|Number of frames per bar. Write it again before a Music to change it for that song: each Music and subroutine uses the last one before it. It can not be written inside `{ }`. Fractional note lengths are carried to the next note in source order. One pass of a loop, subroutine or `L` loop is rounded to the nearest tick by its last note, and the difference from the ideal length of all passes is carried to the following notes, so the error does not grow with the count. For example, with `#Timebase 96`, `[4 l64 ccc] c4` plays 1, 2, 2 ticks per pass (4.5 ideal), 20 ticks in all (18 ideal), and `c4` is 2 ticks shorter: 22 ticks.|
 #OffsetPCM|Command to offset DPCM data to make space.|
 
 These are offset the numbers when calling the envelope.

@@ -6,6 +6,9 @@ struct SubData
 	int num = 0;
 	int addr = 0;
 	int tone = 0; // 抜けたときの音色
+	long long ticks = 0;			// 1回の呼び出しで鳴らすtick数
+	long long idealNum = 0;			// 1回の呼び出しの理想の長さ（分子）
+	long long idealDen = 1;			// 1回の呼び出しの理想の長さ（分母）
 	std::vector<unsigned char>data;
 };
 
