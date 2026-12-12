@@ -170,6 +170,7 @@ private:
 	void getAndPushEnvAssign(std::vector<unsigned char>& data, std::map<int, EnvData>& envdatalist, int envtype, int offset);
 	void makeLengthTbl(std::vector<unsigned char> &tbl);
 	void applyTimebaseAt(int endpos);
+	void checkSettingsOutsideBraces();
 	void readMacro(std::map<std::string, std::string, cmpByStringLength>& macrolist);
 	void replaceMacro(std::map<std::string, std::string, cmpByStringLength>& macrolist, std::stringstream& ss);
 	void readDifinitions();

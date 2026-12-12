@@ -152,6 +152,7 @@ void MMLReader::readMML()
     ss.clear();
     ss << ss2.rdbuf();
     sourceText = ss.str();  // 先読み用。ssの内容はこれ以降変わらないので一度だけコピーする
+    checkSettingsOutsideBraces();
 
     while (!ss.eof())      //最初に曲数だけ取得しておく。ヘッダサイズが決まらないとエンベロープアドレスが取得できないため。
     {
@@ -445,6 +446,83 @@ void MMLReader::readMML()
     applyStart();
 
     ifs.close();
+}
+
+
+// #で始まる設定はMusicやサブルーチンなどの { } の外にしか書けない。
+// #Timebaseは { } の中に書くとその曲には効かず後の曲だけが変わってしまうので、ここでエラーにする。
+void MMLReader::checkSettingsOutsideBraces()
+{
+    const std::string& src = sourceText;
+    const size_t size = src.size();
+    size_t pos = 0;
+    int depth = 0;
+    int line = 1;
+
+    while (pos < size)
+    {
+        const char c = src[pos];
+
+        if (c == '/' && pos + 1 < size && src[pos + 1] == '/')
+        {
+            while (pos < size && src[pos] != '\n')
+            {
+                pos++;
+            }
+            continue;
+        }
+
+        if (c == '/' && pos + 1 < size && src[pos + 1] == '*')
+        {
+            pos += 2;
+            while (pos < size && !(src[pos] == '*' && pos + 1 < size && src[pos + 1] == '/'))
+            {
+                if (src[pos] == '\n')
+                {
+                    line++;
+                }
+                pos++;
+            }
+            pos += 2;
+            continue;
+        }
+
+        if (c == '"')   // #Titleなどの文字列の中は見ない
+        {
+            pos++;
+            while (pos < size && src[pos] != '"' && src[pos] != '\n')
+            {
+                pos++;
+            }
+            if (pos < size && src[pos] == '"')
+            {
+                pos++;
+            }
+            continue;
+        }
+
+        if (c == '\n')
+        {
+            line++;
+        }
+        else if (c == '{')
+        {
+            depth++;
+        }
+        else if (c == '}')
+        {
+            if (depth > 0)
+            {
+                depth--;
+            }
+        }
+        else if (c == '#' && depth > 0)
+        {
+            std::cerr << "Line " << line << " : Settings starting with '#' can not be written inside '{ }'. Write them before the Music." << std::endl;
+            exit(1);
+        }
+        pos++;
+    }
 }
 
 

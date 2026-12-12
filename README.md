@@ -60,7 +60,7 @@ command|description
 #Title|||
 #Artist|||
 #Copyright|||
-#Timebase|Number of frames per bar.|
+#Timebase|Number of frames per bar. Write it again before a Music to change it for that song: each Music and subroutine uses the last one before it. It can not be written inside `{ }`.|
 #OffsetPCM|Command to offset DPCM data to make space.|
 
 These are offset the numbers when calling the envelope.
