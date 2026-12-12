@@ -163,6 +163,7 @@
     <ClCompile Include="MMLReader.cpp" />
     <ClCompile Include="NoteMap.cpp" />
     <ClCompile Include="NoteMapDif.cpp" />
+    <ClCompile Include="StartPosition.cpp" />
     <ClCompile Include="Utils.cpp" />
   </ItemGroup>
   <ItemGroup>

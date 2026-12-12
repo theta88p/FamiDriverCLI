@@ -187,6 +187,7 @@ FileWriter::FileWriter(std::wstring& path, MMLReader& reader)
     dpcmlist = reader.dpcmlist;
     seqdata = reader.seqdata;
     expdevice = reader.expdevice;
+    startIndex = reader.startIndex;
 }
 
 void FileWriter::createBin()
@@ -294,7 +295,7 @@ void FileWriter::patchDspInfo()
 
     auto pos = std::search(rom.begin(), rom.end(), std::begin(dspInfoSignature), std::end(dspInfoSignature),
         [](unsigned char a, char b) { return a == static_cast<unsigned char>(b); });
-    const size_t infoSize = sizeof(dspInfoSignature) + 1 + dspTitleWidth;
+    const size_t infoSize = sizeof(dspInfoSignature) + 1 + dspTitleWidth + 1;
     if (pos == rom.end() || static_cast<size_t>(rom.end() - pos) < infoSize)
     {
         std::cerr << "Invalid DSP driver." << std::endl;
@@ -311,7 +312,8 @@ void FileWriter::patchDspInfo()
     pos += sizeof(dspInfoSignature);
     *pos++ = static_cast<unsigned char>(musicnum);
     const auto line = makeDspTitle(title);
-    std::copy(line.begin(), line.end(), pos);
+    pos = std::copy(line.begin(), line.end(), pos);
+    *pos = static_cast<unsigned char>(startIndex);    // 起動時に再生する曲
 
     std::ofstream ofs(outputPath, std::ofstream::out | std::ofstream::binary);
     ofs.write(reinterpret_cast<const char*>(rom.data()), rom.size());
@@ -1299,6 +1301,7 @@ void FileWriter::createNsf()
     char c;
 
     nsfhead[0x06] = musicnum; // 曲数
+    nsfhead[0x07] = startIndex + 1; // 最初に再生する曲（1から）
     nsfhead[0x08] = 0x00;     // シーケンスデータの開始アドレス
     nsfhead[0x09] = 0x80;
     nsfhead[0x7b] = expdevice;   // 拡張音源

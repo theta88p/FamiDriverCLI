@@ -9,6 +9,36 @@ void outputUsage()
     std::cout << "  -o\tOutput filename\n";
     std::cout << "  -n\tOutput nes file\n";
     std::cout << "  -r\tOutput raw data\n";
+    std::cout << "  --start [<music>:]<bar>\tPlay from a bar (ignores ! in the MML)\n";
+}
+
+// --start [<music>:]<bar>
+StartOption parseStartOption(const std::wstring& text)
+{
+    auto number = [](const std::wstring& digits, int low, int high)
+    {
+        if (digits.empty() || digits.size() > 7 || !std::all_of(digits.begin(), digits.end(), iswdigit))
+        {
+            std::wcerr << "--start expects [<music>:]<bar>, for example 17 or 2:17." << std::endl;
+            exit(1);
+        }
+        const int value = std::stoi(digits);
+        if (value < low || value > high)
+        {
+            std::wcerr << "--start value must be " << low << " to " << high << "." << std::endl;
+            exit(1);
+        }
+        return value;
+    };
+    StartOption start;
+    const auto colon = text.find(L':');
+    if (colon != std::wstring::npos)
+    {
+        start.hasMusic = true;
+        start.music = number(text.substr(0, colon), 0, 255);
+    }
+    start.bar = number(colon == std::wstring::npos ? text : text.substr(colon + 1), 1, 1000000);
+    return start;
 }
 
 int wmain(int argc, wchar_t* argv[])
@@ -19,6 +49,7 @@ int wmain(int argc, wchar_t* argv[])
     std::wstring ext;
     bool raw = false;
     bool nes = false;
+    StartOption start;
 
     WCHAR             fileName[MAX_PATH + 1];
     VS_FIXEDFILEINFO* pFileInfo = nullptr;
@@ -82,7 +113,21 @@ int wmain(int argc, wchar_t* argv[])
 
     for (int i = 2; i < argc; i++)
     {
-        if (argv[i][0] == '-')
+        if (std::wstring(argv[i]) == L"--start")
+        {
+            if (i + 1 >= argc)
+            {
+                std::wcerr << "Missing bar after --start." << std::endl;
+                exit(1);
+            }
+            if (start.bar > 0)
+            {
+                std::wcerr << "--start specified more than once." << std::endl;
+                exit(1);
+            }
+            start = parseStartOption(argv[++i]);
+        }
+        else if (argv[i][0] == '-')
         {
             switch (argv[i][1])
             {
@@ -112,7 +157,21 @@ int wmain(int argc, wchar_t* argv[])
 
     std::wcout << "Input: " << input << std::endl;
     MMLReader reader(input);
-    reader.readMML();
+    reader.startOption = start;
+    try
+    {
+        reader.readMML();
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "Error: " << e.what() << std::endl;
+        exit(1);
+    }
+    if (reader.startMusic >= 0)
+    {
+        std::wcout << "Start: Music" << reader.startMusic << " from tick " << std::to_wstring(reader.startTick)
+            << " (song index " << reader.startIndex << ")" << std::endl;
+    }
 
     if (raw)
     {

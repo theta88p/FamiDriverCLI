@@ -9,6 +9,8 @@
 #include <map>
 #include <queue>
 #include <filesystem>
+#include <functional>
+#include <numeric>
 
 #include "TrackData.h"
 #include "EnvData.h"
@@ -38,6 +40,7 @@
 #define TONE_ENV			0x7d
 #define TONE_ENV_STOP		0x7e
 #define TRACK_END			0x7f
+#define START_MARK			0xfc			// ! (途中から再生の開始位置)。ドライバは未知のコマンドとして1バイト読み飛ばす
 
 #define REST_LENGTH			0xec
 #define INF_LOOP			0xed
@@ -89,6 +92,14 @@
 #define DEV_VRC7_CH5		26
 #define DEV_VRC7_CH6		27
 
+// 途中から再生の開始位置。barが0ならMMLの!に従う
+struct StartOption
+{
+	int bar = 0;
+	bool hasMusic = false;
+	int music = 0;
+};
+
 enum Expdev
 {
 	VRC6 = 1,
@@ -130,6 +141,8 @@ private:
 	int n163WaveDataSize = 64;
 	std::map<int, std::vector<unsigned char>> vrc7Patches;
 	std::map<int, int> fdsModSlots;	// @fdsmの番号→詰めた格納位置
+	std::map<int, int> songTimebase;	// 曲番号→その曲の#timebase
+	bool startMarked = false;			// MMLに!があった
 
 	static constexpr int FDS_WAVE_COUNT = 16;			// ドライバは音色番号の下位4bitで波形を選ぶ
 	static constexpr size_t FDS_WAVE_SIZE = 64;
@@ -169,6 +182,7 @@ private:
 	void readVrc7Patch();
 	void getCmdArgs(CommandArgs& args);
 	bool getNoteNumber(int& nn);
+	void applyStart();
 
 public:
 	std::string title;
@@ -179,6 +193,10 @@ public:
 	std::vector<unsigned char> seqdata;
 	int dpcmoffset;
 	int expdevice;
+	StartOption startOption;
+	int startIndex = 0;		// 最初に再生する曲（musiclistの位置）
+	int startMusic = -1;	// 途中から再生する曲番号。-1なら途中から再生しない
+	long long startTick = 0;
 
 	MMLReader();
 	MMLReader(std::wstring& input);

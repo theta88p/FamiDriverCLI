@@ -99,6 +99,7 @@ t|Tempo (BPM)
 @t|Specify tone envelope
 @t*|Stop tone envelope
 L|Infinite loop
+!|Start position for playing from the middle (see below)
 l|Default note length
 v|Specify absolute track volume (0～15)
 v+-|Specify relative track volume (-15～+15)
@@ -113,3 +114,18 @@ pd|pseudo delay (Arguments are delay, volume, nth notes to shorten)
 @m|Specify note map
 
 For software sweep, a positive speed of 1～7 applies 3～9 right shifts to the current frequency value. A negative speed is the frame interval for adding one. Delay must be one of: 0～16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 80, 96, 128, or 255 frames.
+
+## Playing from the middle
+While editing, you can make data that starts part way through a song. Mark the start with `!` in the MML, or give a bar with `--start` on the command line.
+```
+    famidrvc input.mml -n --start 17
+    famidrvc input.mml -n --start 2:17
+```
+* `!` can be placed anywhere in a track, including inside loops, macros and subroutines. The song plays from the tick at which `!` is first reached, with all its tracks. When there are several, the earliest one is used, in the lowest numbered song.
+* `--start 17` starts at the beginning of bar 17, with one bar being `#Timebase` ticks. `--start 2:17` also names the Music number; without it, the lowest numbered song is used. With `--start`, `!` is ignored.
+* The start song plays first: it is the starting song of an NSF and the song a NES/FDS file plays when it boots. The other songs stay as they are. The `Start:` line of the output shows the song and the tick. `-r` data is also affected, so remove `!` before writing the final data.
+* The compiler follows the song up to the start in the same way as the driver, and gives each track of the start song new data from there. The driver does not change and takes no extra time.
+* The tone, volume, envelopes, gate, key shift, detune, sweep, memory writes and so on in effect at the start are restored. The tempo is the last one set in any track.
+* The rest of the loops and subroutines the start lies in is unrolled. A song started after `L` loops back to the original `L`.
+* A note the start cuts plays again for its remaining length. Its envelopes start from the beginning, and the gate is counted from the remaining length.
+* A track that ended before the start is silent. A start position after the end of every track, a `@p` before the start, and a `!` that is never reached are errors.

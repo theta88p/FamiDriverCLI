@@ -1,0 +1,25 @@
+#Title		"start test"
+#TimeBase	96
+
+// The start marker ! is in Music1 inside a loop, just before a subroutine
+// with its own loop, so the start unrolls both and the ROM boots into Music1.
+\0 { o5 [2 c8 d8 : e8] f8 }
+
+Music0
+{
+Track0,0
+t150 l16 v12
+o3 c1
+}
+
+Music1
+{
+Track0,0
+t120 l8 v10 k2
+o4 c d e f
+L [3 g a ! \0 b] >c<
+
+// The start at tick 72 falls on the last note, so only >c plays.
+Track1,2
+l4 o3 c e g >c
+}

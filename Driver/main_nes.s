@@ -50,13 +50,15 @@ bgm_00:		.addr	BGM0
 
 .byte	"DRFM  "
 
-; The compiler finds this block by its signature and writes the song count
-; and the title (DSP_TITLE_WIDTH bytes of ASCII $20-$5F).
+; The compiler finds this block by its signature and writes the song count,
+; the title (DSP_TITLE_WIDTH bytes of ASCII $20-$5F) and the song to play first.
 .byte	"DRFMDSP", 0
 DspSongCount:
 	.byte	1
 DspTitle:
 	.res	DSP_TITLE_WIDTH, ' '
+DspStartSong:
+	.byte	0
 
 .proc	_main
 		jsr _init
@@ -144,6 +146,7 @@ DspTitle:
 	sta PadHeld
 
 	pla
+	lda DspStartSong	;途中から再生する曲があれば、その曲から始める
 	jmp play_song
 .endproc
 

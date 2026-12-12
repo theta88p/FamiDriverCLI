@@ -12,6 +12,7 @@ private:
 	int musicnum = 0;
 	int dpcmoffset = 0;
 	int expdevice = 0;
+	int startIndex = 0;
 	std::map<int, DpcmInfo> dpcmlist;
 	std::vector<unsigned char> seqdata;
 

@@ -407,6 +407,7 @@ void MMLReader::readMML()
             trheadsize += 6; //N163の発音数、波形データサイズ、波形・周波数表アドレス分
         }
 
+        songTimebase.try_emplace(musiclist[i], timebase);
         int tone = 0;
         int n163ChannelCount = (expdevice & Expdev::N163) ? n163ChannelCounts.at(musiclist[i]) : 8;
         readBrackets((int)ss.tellg(), trheadsize, trhead, musdata, tone, n163ChannelCount);
@@ -441,6 +442,7 @@ void MMLReader::readMML()
 
     seqdata.insert(seqdata.end(), head.begin(), head.end());
     seqdata.insert(seqdata.end(), body.begin(), body.end());
+    applyStart();
 
     ifs.close();
 }
@@ -3374,6 +3376,10 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             break;
         case 'L':   //無限ループ
             data.push_back(INF_LOOP);
+            break;
+        case '!':   //途中から再生の開始位置
+            data.push_back(START_MARK);
+            startMarked = true;
             break;
         case 'o':   //オクターブ
         case 'O':

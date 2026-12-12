@@ -30,6 +30,9 @@
     <ClCompile Include="NoteMapDif.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
+    <ClCompile Include="StartPosition.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
     <ClCompile Include="FileWriter.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
