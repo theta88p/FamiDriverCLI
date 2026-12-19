@@ -1,0 +1,191 @@
+Changelog
+
+  v1.0.4         2026/12/20
+    Added playback from the middle of a song with the ! command or --start option.
+    Added song selection and title display to the DSP player.
+    Press Left or Right to select a song, A or Start to restart playback,
+    or B to stop playback in the DSP player.
+    The DSP now shows the minimum remaining CPU time.
+    Updated the DSP screen layout and note names.
+    Added support for 512 KB PRG ROMs in VRC7 NES output.
+    VRC6 NES output can now use each full 16 KB bank for song data.
+    Moved shared NSF data to the fixed bank to save space.
+    Aligned DPCM samples to 64-byte boundaries.
+    Fixed the placement of FDS waveforms and modulation tables.
+    Added length checks for FDS waveforms and modulation tables.
+    Fixed playback errors after setting an SS5B hardware envelope.
+    Envelopes assigned during a slur now start at the first step.
+    Improved rounding of fractional note lengths in loops, subroutines and infinite loops.
+    Fixed loop counter initialization on subroutine calls.
+    Fixed several issues with macro definition detection and expansion.
+    The compiler now rejects out-of-range notes and zero note lengths for pseudo-delay.
+    The compiler now rejects # directives inside braces.
+    Fixed the check for an empty input filename.
+    Relative paths passed to -o now resolve from the working directory at launch.
+    Sped up MML parsing.
+    Sped up volume and frequency calculations and envelope processing.
+    Reduced the code size of the driver and DSP.
+    Made various other optimizations.
+
+  v1.0.3         2026/12/06
+    Fixed reversed sweep direction on the N163.
+    Added DPCM address display to the DSP.
+    Fixed an issue that prevented NES files from booting on real hardware.
+    Added pitch envelope support for the noise channel.
+    Made various other optimizations.
+
+  v1.0.2         2026/08/30
+    Fixed a stale high byte in the frequency value when loading a sweep.
+    Added checks for loop nesting and matching start and end markers.
+    Fixed detection of track numbers and unused tracks.
+    Added detection of invalid output filename arguments.
+    Fixed extension replacement when the output filename is omitted.
+    Fixed several issues with SS5B tone handling.
+    Adjusted octave detection for 2A03 channels in the DSP.
+    Improved DSP rendering and frame processing.
+    Optimized envelope updates when the driver runs twice per frame.
+    Added support for the DPCM loop flag.
+    Cleaned up track and envelope processing.
+    Optimized loop depth tracking.
+    Sped up N163 processing.
+    Fixed the dropped-frame counter.
+
+  v1.0.1         2026/07/19
+    Improved tuning around octave 4.
+    Fractional note lengths now carry the rounding error forward.
+    Improved tempo accuracy.
+    Each song now uses a fixed N163 channel count, leaving more waveform memory when fewer channels are active.
+    N163 waveform lengths can now be set in increments of four samples.
+    Made other fixes.
+
+  v1.0.0         2026/07/15
+    Added VRC7 support.
+    Fixed silent DPCM playback when samples were defined but no tone was selected.
+    Fixed N163 tone changes in subroutines.
+    Fixed OffsetPCM handling.
+    Added per-track bank switching.
+    Fixed incorrect note lengths when combining gates and slurs.
+
+  v0.4.1         2026/07/11
+    Added N163 support.
+    Fixed handling of consecutive rests.
+
+  v0.3.10         2026/06/22
+    Added NSF bank switching and support for multiple songs.
+
+  v0.3.9         2026/06/22
+    Adjusted when the driver writes FDS waveforms.
+    Fixed reversed sweep direction on the FDS.
+    Fixed incorrect graphics on real hardware.
+    Implemented support for skipping the license screen.
+    Fixed incorrect output of hardware envelope and
+    hardware sweep parameters.
+    Compressed software sweep parameters.
+    NSF entry points are now stored in the driver file
+    and read by the compiler at compile time.
+
+  v0.3.8         2026/06/20
+    Fixed FDS tone changes.
+    Added DSP output for SS5B and FDS.
+    Made other fixes.
+
+  v0.3.7         2026/06/14
+    Fixed modulator envelope resets.
+    Fixed intermittent failures in software envelope processing.
+    Volume envelopes no longer allow key-off to be disabled.
+    Fixed DSP initialization.
+    Made other minor fixes.
+
+  v0.3.6         2026/01/24
+    Added a CPU meter to the DSP.
+    Fixed DSP CPU readings to account for interrupts.
+    Fixed envelope frame waits.
+    Fixed an issue that prevented the last track from playing.
+
+  v0.3.5         2026/01/11
+    Fixed simultaneous use of sweeps and volume envelopes.
+    Added a VRC6 version of the DSP.
+    Added an MMC5 version of the DSP.
+
+  v0.3.4         2025/08/17
+    Fixed incorrect volume calculations.
+    Octave commands are now skipped along with the rest of a loop on early exit.
+    Fixed the addition of frequency envelope values.
+    Fixed compilation of tone numbers with two or more digits.
+    Fixed gates closing unintentionally on key-off.
+    Reduced memory usage.
+    Optimized the code.
+
+  v0.3.3         2025/08/07
+    Initialized the volume of every track to 15.
+    Skipped volume calculations for the triangle channel.
+    Improved handling of dropped frames.
+    Limited memory writes to one byte per value.
+    Optimized the code.
+
+  v0.3.2         2025/08/03
+    Fixed the initial DPCM value being ignored.
+    Fixed the second of two consecutive key-offs being ignored.
+    Fixed an issue where track order could prevent interruptions.
+    Reduced unused memory.
+
+  v0.3.1         2025/08/02
+    Renamed the project.
+    Improved performance.
+
+  v0.3.0         2025/07/27
+    Added FDS audio support.
+    Added support for setting the initial DPCM value.
+    Fixed repeated key-offs during consecutive rests.
+    Fixed several volume issues.
+    Fixed hardware envelopes on the noise channel.
+    Fixed noise tone switching.
+    Fixed the envelope option for disabling key-off.
+
+  v0.2.4         2024/11/25
+    Fixed notes ending early when using the & command.
+
+  v0.2.3         2024/11/25
+    Fixed intermittent interrupt handling errors.
+    Fixed envelopes and sweeps sometimes failing to end correctly.
+    Fixed incorrect device numbers.
+    Added support for tempo increases.
+    Added a memory write command.
+    Fixed note envelopes being off by one semitone.
+
+  v0.2.2         2024/03/09
+    Fixed DSP rendering issues.
+    Fixed infinite loops sometimes failing to repeat.
+    Added SS5B support.
+
+  v0.2.1         2024/03/03
+    Fixed tone substitution in note maps.
+    Fixed volume envelopes playing one level too quietly.
+    Fixed missing short-period noise.
+    Fixed hardware sweeps.
+    Reduced the likelihood of antivirus false positives.
+    Made other minor fixes.
+
+  v0.2.0         2024/02/29
+    Added MMC5 support.
+    Added VRC6 support.
+    Fixed occasional silence when tracks appeared out of numerical order.
+    Fixed notes playing one octave too high.
+    Added NES file output.
+    Retuned the driver to reduce pitch errors.
+    Fixed unwanted sound when a track started with a rest.
+
+  v0.1.1         2024/02/22
+    Fixed issues with two or more nested interruptions.
+    Fixed occasional failures to detect strings.
+    Fixed issues with simultaneous use of multiple envelopes.
+
+  v0.1.0         2024/02/19
+    Changed how the Q command calculates n/8 of a note's length.
+    Fixed playback getting stuck in an infinite loop.
+    Changing the tone now cancels the tone envelope.
+    Fixed repeated note-on events during interruptions.
+    Stopped bundling the source code and made it available on GitHub.
+
+  v0.0.1         2024/02/17
+    Initial release.

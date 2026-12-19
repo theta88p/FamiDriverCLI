@@ -1,131 +1,146 @@
 # FamiDriverCLI
-This is a sound driver that can be played on a Famicom/NES or emulator. This type writes MML and converts it with a compiler.
-## Features
-* You can use four types of envelopes: volume, pitch, note, and tone + software sweep.
-* You can interrupt the sound and play another sound.
-* There are loops, subroutines, macro functions, and a note map function to assign commands to scales.
-## Syntax
-* Define Track inside Music {}. The Music with the lowest number will be played first. 
-* Track arguments are track number and device number. The device numbers 0 and 1 are square, 2 is a triangle, 3 is noise, and 4 is DPCM. 
-* Track numbers can be assigned as you like from 0 to 15. For tracks with the same device number, the one with the lower number will be played first.
-* The envelope is defined by @E number {}. The compiler converts the data into a set of numbers and the waiting frames, so writing the same numbers side by side will be wasteful. Please specify the waiting frame using the 'F' + value.
-* Envelopes can be reused between different types. The first '|' is the location to loop back to, and the second '|' is the envelope after release. Both are optional. When '|' is 1, the release becomes invalid. If there is none, the return destination becomes the first. If you specify the envelope as @v0,10, the last number will be the delay specification (optional).
-* Noise also supports pitch envelopes: positive values raise the noise frequency by that many of its 16 slots, and negative values lower it. The pitch-envelope shift multiplier applies; note-envelope offsets are added, and the result wraps around 16 slots without changing the noise mode.
-* The pitch envelope and detune values are added directly to the register values. The note envelope and software sweep start and end values are added to the note number in semitones (sweep increments are added to the register).
-```
-    #Title          "My Song"
-    #Timebase   96
-    #OffsetPCM  C000
 
-    @E0 { 6 5 4 F4 | 3 | 0 }
+[日本語](README_jp.md)
 
-    Music 0 {
-        Track 0,0
-            t150
-            l16 o4 @v0 cdefgab>c
+FamiDriverCLI is a Famicom/NES sound driver and MML compiler. Save this example as `song.mml` and run `famidrvc song.mml` to create `song.nsf`.
 
-        Track 1,1
-                .
-                .
-    }
-```
-* When using N163, write `N163CH 1` through `N163CH 8` before the first Track in each Music block. It defaults to 8 and cannot be changed during playback.
-* N163 waveforms are shared by all songs. Their total capacity is `256 - 16 * (the largest N163CH value in the file)` samples. Each waveform length must be a multiple of 4 within that capacity.
-* You can specify a note map with @M. This is for assigning commands to scales. Just write the note number to assign, the note number to convert, and the command, and the compiler will convert it.
+```text
+#Title "First Song"
+#Timebase 96
 
-* You can define DPCM with @dpcm. Write the number, initial DAC value, loop flag (0: off, 1: on), and file path. This method uses the @ command to specify a file and select the playback frequency based on the scale. If you find it difficult to use, please use @M to assign it to a note.
-* Even if you use key shift while using DPCM in note map,
-It will not play properly because only the pitch changes, but the tone does not.
+Music0 {
+    Track0,0
+    t120 o4 l8 v12 @2
+    L c d e f g a b >c<
+
+    Track1,2
+    o3 l4
+    L c g a g
+}
 ```
 
-    @DPCM {
-        0 0 0 "kick.dmc"
-        1 0 1 "snare.dmc"
-    }
+The pulse melody plays eight eighth notes while the triangle bass plays four quarter notes. Both tracks repeat from `L` after one bar.
 
-    @M0 {
-        c0  d+1 @0
-        c+0 d+1 @1
-    }
-            .
-            .
-    Track 4,4
-        l8 o0 @M0
-        ccc+4ccc+4
+## Compiler options
+
+```text
+famidrvc input.mml [-o output] [-n | -r] [--start [music:]bar]
 ```
-## Commands
-Please write commands with # at the beginning of the file.
-command|description
-:----|:----
-#Title|||
-#Artist|||
-#Copyright|||
-#Timebase|Number of frames per bar. Write it again before a Music to change it for that song: each Music and subroutine uses the last one before it. It can not be written inside `{ }`. Fractional note lengths are carried to the next note in source order. One pass of a loop, subroutine or `L` loop is rounded to the nearest tick by its last note, and the difference from the ideal length of all passes is carried to the following notes, so the error does not grow with the count. For example, with `#Timebase 96`, `[4 l64 ccc] c4` plays 1, 2, 2 ticks per pass (4.5 ideal), 20 ticks in all (18 ideal), and `c4` is 2 ticks shorter: 22 ticks.|
-#OffsetPCM|Command to offset DPCM data to make space.|
 
-These are offset the numbers when calling the envelope.
-* #OffsetV
-* #OffsetF
-* #OffsetF
-* #OffsetT
+| Option | Effect |
+| --- | --- |
+| `-o path` | Use the exact output path, relative to the launch directory. By default, replace the input file extension in place. |
+| `-n` | Build a NES ROM (`.nes`) or an FDS disk image (`.fds`) for FDS audio. |
+| `-r` | Write raw binary data (`.bin`). Takes precedence over `-n`. |
+| `--start 17` | Start the lowest-numbered song at bar 17. Bars start at 1. |
+| `--start 2:17` | Start `Music2` at bar 17. Both forms override all `!` markers. |
 
-Letters other than L, K, and Q are not case sensitive.
-command|description
-:----|:----
-cdefgab|Note. If you add %, it is frame length. ~ is a grace note.
-r|Rest.
-r-|Disable envelope
-<>|Relative octave
-o|Absolute octave
-[|Loop start
-]|Loop end
-:|End mid-loop
-q|Gate time (Note length will be -n frames from end. Exclusive with others.)
-u|Gate time (Note length will be n frames from start. Exclusive with others.)
-Q|Gate time (Note length will be n/8 frames. Exclusive with others.)
-k|Relative key shift
-K|Absolute key shift
-^|Tai
-&|Slur
-@|Tone
-t|Tempo (BPM)
-@p|Play the data of the specified song number.
-@v|Specify volume envelope (Writing a comma and a number specifies a delay.)
-@v*|Stop volume envelope
-@f|Specify pitch envelope
-@f*|Stop pitch envelope
-@n|Specify note envelope
-@n*|Stop note envelope
-@t|Specify tone envelope
-@t*|Stop tone envelope
-L|Infinite loop
-!|Start position for playing from the middle (see below)
-l|Default note length
-v|Specify absolute track volume (0～15)
-v+-|Specify relative track volume (-15～+15)
-@d|Detune
-hs|Hardware sweep (Arguments are rate, direction, amount)
-he|Hardware envelope (Arguments are rate, loop or not. SS5B: period 0～65535, shape 0～15; he* turns it off)
-s|Software sweep (Arguments are starting pitch, ending pitch, delay, speed; pitch difference: -64～63, speed: -7～-1 or 1～7)
-s*|Stop software sweep
-\ |Subroutine
-$|Macro
-pd|pseudo delay (Arguments are delay, volume, nth notes to shorten)
-@m|Specify note map
+The default format is NSF. The extension passed to `-o` does not select the format.
 
-For software sweep, a positive speed of 1～7 applies 3～9 right shifts to the current frequency value. A negative speed is the frame interval for adding one. Delay must be one of: 0～16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 80, 96, 128, or 255 frames.
-
-## Playing from the middle
-While editing, you can make data that starts part way through a song. Mark the start with `!` in the MML, or give a bar with `--start` on the command line.
+```bat
+famidrvc song.mml -n -o demo.nes
+famidrvc song.mml -r
+famidrvc song.mml --start 0:2 -o preview.nsf
 ```
-    famidrvc input.mml -n --start 17
-    famidrvc input.mml -n --start 2:17
+
+## Song structure
+
+Write directives outside braces. Each `Music` block contains one or more `Track` declarations. Use `//` for a line comment.
+
+| MML | Meaning |
+| --- | --- |
+| `#Title "…"`, `#Artist "…"`, `#Copyright "…"` | Title, artist and copyright text. |
+| `#Timebase 96` | Ticks per whole note and per bar for `--start`. Default 96, so a quarter note lasts 24 ticks. Each song or subroutine uses the last preceding setting. |
+| `#ExpDevice SS5B` | Enable expansion audio. See device numbers below. |
+| `#OffsetPCM C000` | Set the DPCM data address in hexadecimal. |
+| `#OffsetV`, `#OffsetF`, `#OffsetN`, `#OffsetT` | Offset envelope numbers for volume, pitch, note and tone respectively. |
+| `Music0 { … }` | Define song 0. The lowest number plays first by default. |
+| `Track0,2` | Track 0 on device 2. Track numbers range from 0 to 15. Lower numbers take priority on the same device. |
+
+| Device | Channel numbers |
+| --- | --- |
+| 2A03 | 0–1 pulse, 2 triangle, 3 noise, 4 DPCM |
+| VRC6 | 5–6 pulse, 7 sawtooth |
+| MMC5 | 8–9 |
+| SS5B | 10–12 |
+| FDS | 13 |
+| N163 | 14–21 |
+| VRC7 | 22–27 |
+
+For N163, place `N163CH 1` through `N163CH 8` before the first track of each song (default 8). Waveforms share a total of `256 - 16 × max(N163CH)` samples across songs. Each length must be a multiple of 4.
+
+## Track commands
+
+Case matters for `l/L`, `k/K` and `q/Q`.
+
+### Notes and timing
+
+| Command | Effect |
+| --- | --- |
+| `c d e f g a b` | Notes C through B. Use + for sharp and - for flat. |
+| `t120` | Set tempo to 120 BPM. |
+| `o4` / `>` / `<` | Set octave 4, raise one octave, lower one octave. |
+| `l8` / `c4` / `c8.` | Default to eighth notes. Override with a quarter note or a dotted eighth. |
+| `c%6` / `c~2` | Play C for 6 ticks or take 2 ticks from the next note for a grace note. |
+| `r4` / `r-4` | Quarter rest, or quarter rest with envelopes disabled. |
+| `c4^8` / `c&d` | Extend C by an eighth note, or slur C into D. |
+| `q2` / `u6` / `Q6` | Cut 2 ticks from the end, sound for the first 6 ticks, or sound for 6/8 of the note. Each replaces the previous gate setting. |
+
+### Tone and effects
+
+| Command | Effect |
+| --- | --- |
+| `@2` | Select tone 2. On DPCM, select sample 2. |
+| `v12` / `v+2` / `v-2` | Set track volume (0–15), raise or lower by 2. |
+| `K2` / `k-1` | Set transposition to +2 semitones or lower the current setting by one semitone. |
+| `@d2` | Detune by adding 2 to the frequency register. |
+| `@v0` / `@f0` / `@n0` / `@t0` | Apply envelope 0 to volume, pitch, note or tone. Append a delay in frames with a comma, as in `@v0,4`. |
+| `@v*` / `@f*` / `@n*` / `@t*` | Stop the corresponding envelope. |
+| `hs` | Hardware sweep. Supply rate, direction and amount, separated by commas. |
+| `he` / `he*` | Hardware envelope with rate and loop flag, or disable it. SS5B takes period (0–65535) and shape (0–15), e.g. `he300,10`. |
+| `s` / `s*` | Software sweep with start pitch, end pitch, delay and speed, or stop the sweep. |
+| `pd` | Pseudo-delay. Supply delay, volume and the note length to shorten by. |
+| `w` | Write one byte with `w address,value`. |
+
+Sweep pitches are semitone offsets from −64 to 63. Speed 1–7 shifts the frequency value right by 3–9 bits to obtain the step. Speed −1 to −7 sets the frame interval per unit step. Allowed delays in frames are 0–16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 80, 96, 128 and 255.
+
+### Repetition and playback
+
+| Command | Effect |
+| --- | --- |
+| `[2 cd : ef] g` | Skip the part after `:` on the final pass. This plays `cdefcdg`. |
+| `L` | Return here at the end of the track and repeat indefinitely. |
+| `\0` | Call a subroutine defined outside the song with `\0 { cde }`. |
+| `$riff` | Expand a macro defined outside the song with `$riff { cde }`. |
+| `@p1` | Play song 1. |
+| `!` | Start all tracks of the song at this position. This also affects raw output. |
+
+With multiple markers, the earliest reachable marker in the lowest-numbered marked song wins. A note crossing the start plays again for its remaining duration with its envelope restarted.
+
+## Envelopes and sample mapping
+
+```text
+@E0 { 6 5 4 F4 | 3 | 0 }
 ```
-* `!` can be placed anywhere in a track, including inside loops, macros and subroutines. The song plays from the tick at which `!` is first reached, with all its tracks. When there are several, the earliest one is used, in the lowest numbered song.
-* `--start 17` starts at the beginning of bar 17, with one bar being `#Timebase` ticks. `--start 2:17` also names the Music number; without it, the lowest numbered song is used. With `--start`, `!` is ignored.
-* The start song plays first: it is the starting song of an NSF and the song a NES/FDS file plays when it boots. The other songs stay as they are. The `Start:` line of the output shows the song and the tick. `-r` data is also affected, so remove `!` before writing the final data.
-* The compiler follows the song up to the start in the same way as the driver, and gives each track of the start song new data from there. The driver does not change and takes no extra time.
-* The tone, volume, envelopes, gate, key shift, detune, sweep, memory writes and so on in effect at the start are restored. The tempo is the last one set in any track.
-* The rest of the loops and subroutines the start lies in is unrolled. A song started after `L` loops back to the original `L`.
-* A note the start cuts plays again for its remaining length. Its envelopes start from the beginning, and the gate is counted from the remaining length.
-* A track that ended before the start is silent. A start position after the end of every track, a `@p` before the start, and a `!` that is never reached are errors.
+
+Define this outside `Music` and select it with `@v0`. `F4` holds the preceding value for four frames. The first `|` marks the loop point and the second starts the release section. Without markers the envelope loops from the beginning.
+
+`@n` shifts notes in semitones. `@f` adjusts the frequency register. On noise, positive pitch offsets raise the frequency and wrap through 16 steps without changing the mode.
+
+Each DPCM entry gives a sample number, initial DAC value, loop flag (0 off, 1 on) and file path. Each `@M0` row maps an input note to a playback note and a command. Here both samples play at the same rate.
+
+```text
+@DPCM {
+    0 0 0 "kick.dmc"
+    1 0 0 "snare.dmc"
+}
+@M0 {
+    c0  d+1 @0
+    c+0 d+1 @1
+}
+Music0 {
+    Track0,4
+    o0 l8 @M0
+    c c c+4 c c c+4
+}
+```
