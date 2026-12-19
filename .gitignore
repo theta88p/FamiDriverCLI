@@ -351,3 +351,4 @@ errlog.txt
 *.nes
 /Driver/a.out
 /AGENTS.md
+Driver/*.bat

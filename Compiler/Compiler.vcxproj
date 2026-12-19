@@ -180,10 +180,6 @@
     <ClInclude Include="Utils.h" />
   </ItemGroup>
   <ItemGroup>
-    <Text Include="..\Readme.txt" />
-    <Text Include="..\説明書.txt" />
-  </ItemGroup>
-  <ItemGroup>
     <ResourceCompile Include="famidrvc.rc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
