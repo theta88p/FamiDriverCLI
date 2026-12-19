@@ -1164,8 +1164,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		iny
 		lda (Work), y
 		sta EnvDelay, x
-		lda #1
-		sta EnvCtr, x
+		lda #0				; Start the new envelope on its first update, even on a tie.
 		sta EnvPos, x
 		ldx ProcTr
 		jmp addptr4
@@ -2418,6 +2417,7 @@ calcfreq_load = calcfreq::load
 		beq count			;キーオンもキーオフもなければ（ほとんどのフレーム）すぐ次へ
 		lsr					;C=キーオン A=キーオフ
 		bne keyoff			;キーオフを優先
+	keyon:
 		lda #1				;キーオン位置に移動
 		sta EnvPos, x
 		clc
@@ -2442,6 +2442,8 @@ calcfreq_load = calcfreq::load
 		sta EnvCtr, x
 		bne frame			;常に分岐
 	count:
+		lda EnvPos, x
+		beq keyon
 		lda DrvFrags
 		and #DRV_DOUBLE
 		bne double
