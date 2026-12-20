@@ -4,6 +4,9 @@
 struct SubData
 {
 	int num = 0;
+	int exitLength = 4;
+	bool raw = false;
+	int driverTicks = -1; // -1 leaves the caller’s driver default unchanged
 	int addr = 0;
 	int tone = 0; // 抜けたときの音色
 	long long ticks = 0;			// 1回の呼び出しで鳴らすtick数

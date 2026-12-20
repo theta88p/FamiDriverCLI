@@ -7,6 +7,8 @@
 #include <string_view>
 #include <algorithm>
 #include <map>
+#include <set>
+#include <tuple>
 #include <queue>
 #include <filesystem>
 #include <functional>
@@ -160,6 +162,7 @@ struct NoteRef
 // 音長の誤差補正に使う、トラックの進行状況
 struct LengthTiming
 {
+	int driverTicks = -1; // Unknown on subroutine entry
 	TickFraction fraction;	// 理想の長さから実際に鳴らしたtick数を引いた値。次の音符へ繰り越す
 	long long ticks = 0;	// 鳴らしたtick数（ループとサブルーチン呼び出しは全周分）
 	NoteRef lastNote;		// 直近のループ／呼び出し境界以降で最後の音符
@@ -184,7 +187,10 @@ private:
 	std::wstring inputPath;
 	std::map<int, EnvData> envdata;
 	std::map<int, EnvData> vrc7FreqEnvdata;
-	std::map<int, SubData> subdata;
+	std::map<int, std::pair<int, int>> subStarts;
+	std::map<std::tuple<int, int, bool>, SubData> subdata; // number, inherited length, raw ticks
+	std::set<int> activeSubs;
+	std::vector<unsigned char> pendingSubs;
 	std::map<int, NoteMapDif> mapdiflist;
 	std::vector<unsigned char>lengthtbl;
 	bool octaveReverse = false;
@@ -208,8 +214,6 @@ private:
 	std::map<int, int> fdsModSlots;	// @fdsmの番号→詰めた格納位置
 	std::map<int, int> songTimebase;	// 曲番号→その曲の#timebase
 	bool startMarked = false;			// MMLに!があった
-	long long lastSubTicks = 0;			// 直前に読んだサブルーチン1回分のtick数
-	TickFraction lastSubIdeal;			// 直前に読んだサブルーチン1回分の理想の長さ
 
 	static constexpr int FDS_WAVE_COUNT = 16;			// ドライバは音色番号の下位4bitで波形を選ぶ
 	static constexpr size_t FDS_WAVE_SIZE = 64;
@@ -243,9 +247,10 @@ private:
 	void replaceMacro(std::map<std::string, std::string, cmpByStringLength>& macrolist, std::stringstream& ss);
 	void readDifinitions();
 	void readN163ChannelCounts();
-	void readSubRoutine(int& subsize);
+	void readSubRoutine();
+	const SubData& compileSub(int number, bool raw);
 	void readEnvelope(int& envsize);
-	void readBrackets(int startpos, int trackheadsize, std::vector<unsigned char>& trhead, std::vector<unsigned char>& trbody, int& tone, int n163ChannelCount = 8);
+	void readBrackets(int startpos, int trackheadsize, std::vector<unsigned char>& trhead, std::vector<unsigned char>& trbody, int& tone, int n163ChannelCount = 8, SubData* result = nullptr);
 	void readWaveData(std::vector<unsigned char>& out);
 	void readModData(std::vector<unsigned char>& out);
 	void readVrc7Patch();
