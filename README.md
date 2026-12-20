@@ -84,7 +84,7 @@ Case matters for `l/L`, `k/K` and `q/Q`.
 | `c%6` / `c~2` | Play C for 6 ticks or take 2 ticks from the next note for a grace note. |
 | `r4` / `r-4` | Quarter rest, or quarter rest with envelopes disabled. |
 | `c4^8` / `c&d` | Extend C by an eighth note, or slur C into D. |
-| `q2` / `u6` / `Q6` | Cut 2 ticks from the end, sound for the first 6 ticks, or sound for 6/8 of the note. Each replaces the previous gate setting. |
+| `q2` / `u6` / `Q6` | Key off 2 frames before the end (keeping the attack frame), after 6 frames, or after 6/8 of the note. Lowercase `q` and `u` take 1–63 frames. Zero disables gating. Each replaces the previous gate setting. |
 
 ### Tone and effects
 

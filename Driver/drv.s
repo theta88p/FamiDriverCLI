@@ -29,6 +29,7 @@
 .assert FRAG_KEYON = %00000001 .and FRAG_KEYOFF = %00000010, error, "lsr-based key checks need KEYON=bit0 and KEYOFF=bit1"
 
 TEMPO_DENOMINATOR = 14400
+DRV_EARLY = $10		; first of two ticks in one frame
 
 NOTE_DIV_SIZE = 108	;ノート→オクターブ・音階表の大きさ（o0c～o8b）
 NOTE_OCT_MAX = 14	;これより上のオクターブはどの音源でも周波数が変わらない
@@ -109,6 +110,9 @@ SpdCtr_L:		.res	1	;速度カウンタ下位
 SpdCtr_H:		.res	1	;速度カウンタ上位
 SpdFreq_L:		.res	1	;速度カウンタに加算する値下位
 SpdFreq_H:		.res	1	;速度カウンタに加算する値上位
+GateFrames:	.res	1	; cached q (zero invalidates the cache)
+GateTicks:	.res	1	; whole extra/skipped ticks in q frames
+GatePhase:	.res	2	; remainder modulo TEMPO_DENOMINATOR
 ProcTr:			.res	1	;処理中のトラック
 SeqAddr_L:		.res	1	;シーケンス情報のアドレスL
 SeqAddr_H:		.res	1	;シーケンス情報のアドレスH
@@ -158,8 +162,8 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 ;6d	:[x		ループ開始
 ;6e	:]		ループ終了
 ;6f	::		ループ途中終了
-;70	:qx		ゲートタイム（音長-nの方式。他と排他）
-;70	:ux		ゲートタイム（音長nの方式。他と排他）
+;70	:qx		ゲートタイム（末尾nフレーム。他と排他）
+;70	:ux		ゲートタイム（先頭nフレーム。他と排他）
 ;70	:Qx		ゲートタイム（音長n/8の方式。他と排他）
 ;71	:kx		キーシフト相対指定
 ;72	:Kx		キーシフト絶対指定
@@ -265,6 +269,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 	acc:
 		jsr update_speed_counter	;加速の場合
 		bcc single		;14400以上になったら二重処理
+		lda DrvFrags
+		ora #DRV_EARLY
+		sta DrvFrags
 		ldx LastTrack
 		jsr track		;トラック・エンベロープ処理
 		ldx LastTrack
@@ -272,6 +279,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		ldx LastTrack
 		jsr pretrack
 		lda DrvFrags
+		and #($ff-DRV_EARLY)
 		ora #DRV_DOUBLE
 		sta DrvFrags
 	single:
@@ -350,6 +358,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda #0
 		sta DpcmLoop
 		sta ProcTr
+		sta GateFrames
 		sta SpdFreq_L
 		sta SpdFreq_H
 		sta SpdCtr_L
@@ -377,6 +386,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		sta InfLoopAddr_L, x
 		sta InfLoopAddr_H, x
 		sta Gate, x
+		sta GateCtr, x
 		sta KeyShift, x
 		sta Detune, x
 		sta VEnvCtr, x
@@ -411,7 +421,6 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 .endif
 		lda #1
 		sta LenCtr, x
-		sta GateCtr, x
 		lda #FRAG_ENV_DIS
 		sta EnvFrags, x
 		lda #15
@@ -661,6 +670,121 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 ; ------------------------------------------------------------------------
 ; トラック処理
 ; ------------------------------------------------------------------------
+.proc gate_off
+		lda Ptr_L, x		;&が続く場合はゲートによるキーオフを行わない
+		sta Work
+		lda Ptr_H, x
+		sta Work + 1
+		ldy #0
+		lda (Work), y
+		cmp #$73			;&
+		beq done
+		lda Frags, x		;ゲートカウンタが1になったらキーオフ
+		and #FRAG_KEYON_CLR	& FRAG_KEYON_DIS_CLR & FRAG_IS_KEYON_CLR
+		ora #FRAG_KEYOFF
+		sta Frags, x		;キーオフしたらカウントして終了
+	done:
+		rts
+.endproc
+
+; Cache divmod(q * SpdFreq, 14400) for the current tempo.
+; Each doubling and addition needs at most one subtraction.
+.proc cache_gate
+		sta GateFrames
+		asl
+		asl
+		sta Work
+		lda #0
+		sta GatePhase
+		sta GatePhase+1
+		sta GateTicks
+		ldy #6
+	loop:
+		asl GateTicks
+		asl GatePhase
+		rol GatePhase+1
+		jsr normalize
+		asl Work
+		bcc skip
+		clc
+		lda GatePhase
+		adc SpdFreq_L
+		sta GatePhase
+		lda GatePhase+1
+		adc SpdFreq_H
+		sta GatePhase+1
+		jsr normalize
+	skip:
+		dey
+		bne loop
+		rts
+	normalize:
+		sec
+		lda GatePhase
+		sbc #<TEMPO_DENOMINATOR
+		sta Work+1
+		lda GatePhase+1
+		sbc #>TEMPO_DENOMINATOR
+		bcc below
+		sta GatePhase+1
+		lda Work+1
+		sta GatePhase
+		inc GateTicks
+	below:
+		rts
+.endproc
+
+; Run on the final pass only, including frames without a tick.
+.proc frame_gate
+		lda GateCtr, x
+		beq done
+		lda Gate, x
+		cmp #$c0
+		bcs done
+		dec GateCtr, x
+		bne done
+		cmp #$80
+		bcs release
+		and #$3f
+		cmp GateFrames
+		beq predict
+		jsr cache_gate
+	predict:
+		; Include a carry from the current tempo accumulator.
+		clc
+		lda GatePhase
+		adc SpdCtr_L
+		tay
+		lda GatePhase+1
+		adc SpdCtr_H
+		cmp #>TEMPO_DENOMINATOR
+		bne adjust
+		cpy #<TEMPO_DENOMINATOR
+	adjust:
+		lda DrvFrags
+		and #DRV_SKIP_DIR
+		beq slow
+		lda GateFrames
+		adc GateTicks
+		jmp check
+	slow:
+		; q - GateTicks - carry
+		lda #0
+		adc GateTicks
+		sta Work
+		sec
+		lda GateFrames
+		sbc Work
+	check:
+		cmp LenCtr, x
+		bcs release
+		inc GateCtr, x
+	done:
+		rts
+	release:
+		jmp gate_off
+.endproc
+
 ; 1トラック分のエンベロープを更新する。トラックの走査は呼び出し側で行う。
 .proc process_envelope
 		lda Device, x
@@ -669,6 +793,11 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		and #FRAG_END
 		bne next				;終了フラグが立っていたら処理しない
 		stx ProcTr
+		lda DrvFrags
+		and #DRV_EARLY
+		bne @early
+		jsr frame_gate
+	@early:
 		lda EnvFrags, x
 		and #FRAG_ENV_DIS
 		beq load				;エンベロープ無効フラグが立っていなければエンベロープ処理へ
@@ -766,29 +895,18 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		lda LenCtr, x
 		cmp #1
 		beq seq				;音長カウンタが1になったらシーケンスのロード
-	gate:					;音長カウンタが1でなければゲート処理へ
+		lda Gate, x
+		cmp #$c0			; Q counts ticks
+		bcc cnt
 		lda GateCtr, x
-		cmp #1
-		bne cnt				;ゲートカウンタが1でなければカウント処理へ
-		lda Ptr_L, x		;&が続く場合はゲートによるキーオフを行わない
-		sta Work
-		lda Ptr_H, x
-		sta Work + 1
-		ldy #0
-		lda (Work), y
-		cmp #$73			;&
 		beq cnt
-		lda Frags, x		;ゲートカウンタが1になったらキーオフ
-		and #FRAG_KEYON_CLR	& FRAG_KEYON_DIS_CLR & FRAG_IS_KEYON_CLR
-		ora #FRAG_KEYOFF
-		sta Frags, x		;キーオフしたらカウントして終了
+		dec GateCtr, x
+		bne cnt
+		jsr gate_off
 	cnt:
 		lda LenCtr, x
 		beq envelope
 		dec LenCtr, x
-		lda GateCtr, x
-		beq envelope
-		dec GateCtr, x
 		jmp envelope
 	seq:
 		jsr loadseq
@@ -1094,6 +1212,8 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		iny
 		lda (Work), y
 		sta SpdFreq_H
+		lda #0
+		sta GateFrames
 		jmp addptr4
 		
 	play:					;指定した曲番号のデータを再生
@@ -1573,17 +1693,16 @@ sw_sweep_delay_table:
 		cmp #%11000000
 		beq @G2				;11ならQ
 	@S:
-		lda LenCtr, x
-		sta GateCtr, x
-		jmp next
-	@G0:					;ゲートタイム設定
-		lda LenCtr, x
-		sec
-		sbc Work
-		sta GateCtr, x
-		jmp next
+		lda #0
+		beq @set
+	@G0:
+		lda #2				; q starts predicting after the attack frame
+		bne @set
 	@G1:
 		lda Work
+		clc
+		adc #1				; u includes the first frame's decrement
+	@set:
 		sta GateCtr, x
 		jmp next
 	@G2:
