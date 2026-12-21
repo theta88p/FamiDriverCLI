@@ -204,6 +204,7 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 ; ------------------------------------------------------------------------
 ; main
 ; ------------------------------------------------------------------------
+TickStep:		.res	1	; ticks consumed by this track pass
 .code
 
 .proc update_speed_counter
@@ -254,7 +255,37 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		rts
 .endproc
 
+; At most two ticks are due. Split at any first-tick event so that
+; key changes (including DPCM triggers) reach the hardware in order.
+.proc limit_ticks
+		ldx LastTrack
+@scan:
+		lda Frags, x
+		and #FRAG_END
+		bne @next
+		lda LenCtr, x
+		cmp #1
+		beq @split
+		lda Gate, x
+		cmp #$c0			; q and u advance once per frame
+		bcc @next
+		lda GateCtr, x
+		cmp #1
+		beq @split
+@next:
+		dex
+		bpl @scan
+		inc TickStep
+		clc
+		rts
+@split:
+		sec
+		rts
+.endproc
+
 .proc drv_main
+		lda #1
+		sta TickStep
 		lda DrvFrags
 		and #DRV_IS_FREE_CLR
 		sta DrvFrags
@@ -268,7 +299,9 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		bcc single
 	acc:
 		jsr update_speed_counter	;加速の場合
-		bcc single		;14400以上になったら二重処理
+		bcc single		;14400以上なら2ティック進める
+		jsr limit_ticks
+		bcc single
 		lda DrvFrags
 		ora #DRV_EARLY
 		sta DrvFrags
@@ -893,20 +926,24 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 		bne envelope		;終了フラグが立っていたらエンベロープ処理へ
 		stx ProcTr
 		lda LenCtr, x
-		cmp #1
-		beq seq				;音長カウンタが1になったらシーケンスのロード
+		cmp TickStep
+		beq seq				;音長の終端で次のシーケンスをロード
 		lda Gate, x
 		cmp #$c0			; Q counts ticks
 		bcc cnt
 		lda GateCtr, x
 		beq cnt
-		dec GateCtr, x
+		sec
+		sbc TickStep
+		sta GateCtr, x
 		bne cnt
 		jsr gate_off
 	cnt:
 		lda LenCtr, x
 		beq envelope
-		dec LenCtr, x
+		sec
+		sbc TickStep
+		sta LenCtr, x
 		jmp envelope
 	seq:
 		jsr loadseq

@@ -1,0 +1,9 @@
+#Title "Tick batch"
+#TimeBase 96
+
+Music0
+{
+Track0,0
+// Two ticks per frame. Q4 releases after three and four ticks.
+t300 v12 o4 Q4 c%6 d%8 e%7 f%8
+}
