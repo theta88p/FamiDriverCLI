@@ -1415,8 +1415,9 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		bpl @P
 		lda #0
 	@P:
-		sta TrVolume, x
-		jmp addptr2
+		cmp #16				;絶対指定と同じ0～15に収める
+		bcc @abs
+		lda #15
 	@abs:
 		sta TrVolume, x
 		jmp addptr2
@@ -2684,7 +2685,7 @@ calcfreq_load = calcfreq::load
 		asl
 		asl
 		asl
-		ora Work + 2		;上位4bit=音量 下位4bit=トラック音量（16以上なら上位に混ざる）
+		ora Work + 2		;上位4bit=音量 下位4bit=トラック音量
 		lsr					;C=添字の最下位bit（1バイトに2値を詰めている）
 		tay
 		lda Vol_Tbl - 8, y	;音量0の行（8バイト分）は使わないので詰めている
@@ -2703,7 +2704,6 @@ calcfreq_load = calcfreq::load
 		iny					;16で割る都合上1を足す
 		cpy #16
 		beq store			;* 16 / 16 ならそのまま
-		bcs wide			;相対指定でTrVolumeが16以上になったときは汎用の乗算
 		sty Work + 4		;掛ける数は1～15（4bit）なので4回で済ませる
 		sta Work + 5
 		lda #0
@@ -2717,20 +2717,6 @@ calcfreq_load = calcfreq::load
 		dey
 		bne @loop
 		beq store			;dey後はZ=1なので必ず分岐
-	wide:
-		jsr multiply		;a * y
-		lsr Work + 3		;16で割る
-		ror Work + 2
-		lsr Work + 3
-		ror Work + 2
-		lsr Work + 3
-		ror Work + 2
-		;lda Work + 2
-		;cmp #1				;3bit右シフトした時点で1の場合そのまま終了（四捨五入）
-		;beq store
-		lsr Work + 3
-		ror Work + 2
-		lda Work + 2
 	store:
 		sta Volume, x
 	end:

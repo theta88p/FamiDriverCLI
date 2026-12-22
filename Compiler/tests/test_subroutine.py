@@ -24,27 +24,41 @@ class SubroutineTests(unittest.TestCase):
                            stdout=subprocess.DEVNULL, timeout=10)
             return path.with_suffix(".bin").read_bytes()
 
-    def test_inherited_lengths(self):
-        data = self.binary(r"\1 { c } Music0 { Track0,0 l8 \1 \1 l16 \1 l%8 \1 }")
-        code = track(data)
-        self.assertEqual(pointer(code, 3), pointer(code, 6))
-        for offset, ticks in [(3, 12), (11, 6), (16, 8)]:
-            pos = pointer(code, offset)
-            self.assertEqual(data[pos:pos + 3], bytes([0xB0, ticks, 0x6F]))
+    def test_one_copy_for_all_lengths(self):
+        data = self.binary(r"\1 { c } Music0 { Track0,0 l8 \1 \1 l16 \1 l%8 \1 Track1,1 l5 \1 }")
+        self.assertEqual(data[2:4], bytes([0x30, 0x6F]))
+        self.assertEqual(track(data), bytes([0xEE, 12, 0xF8, 2, 0, 0xF8, 2, 0, 0xEE, 6, 0xF8, 2, 0,
+                                             0xEE, 8, 0xF8, 2, 0, 0x7F,
+                                             # l5 has no driver default of its own.
+                                             0xEE, 19, 0xF8, 2, 0, 0x7F]))
+
+    def test_written_lengths_stay(self):
+        data = self.binary(r"\1 { c8 l8 c } Music0 { Track0,0 l8 \1 l16 \1 c }")
+        self.assertEqual(data[2:8], bytes([0xB0, 12, 0xEE, 12, 0x30, 0x6F]))
+        self.assertEqual(track(data)[-5:], bytes([0xF8, 2, 0, 0x30, 0x7F]))
+
+    def test_first_call_sets_calculated_lengths(self):
+        data = self.binary(r"""\1 { c. }
+Music0 { Track0,0 l%10 \1 }
+Music1 { Track0,0 l8 \1 }""")
+        self.assertEqual(data[4:7], bytes([0xB0, 15, 0x6F]))
+        for song in range(2):
+            self.assertEqual(pointer(track(data, song), 3), 4)
 
     def test_nested_return(self):
         data = self.binary(r"\1 { \2 } \2 { c l16 } Music0 { Track0,0 l8 \1 c. }")
         code = track(data)
         inner = pointer(data, pointer(code, 3) + 1)
-        self.assertEqual(data[inner:inner + 2], bytes([0xB0, 12]))
+        self.assertEqual(data[inner:inner + 4], bytes([0x30, 0xEE, 6, 0x6F]))
         self.assertEqual(code[5:], bytes([0xB0, 9, 0x7F]))
 
     def test_rounding(self):
+        # l64 is 1.5 ticks: the subroutine takes it as 2.
         data = self.binary(r"\1 { ccc } Music0 { Track0,0 l64 \1 \1 c4 }")
         code = track(data)
-        pos = pointer(code, 3)
-        self.assertEqual(data[pos:pos + 7], bytes([0xB0, 1, 0xB0, 2, 0xB0, 2, 0x6F]))
-        self.assertEqual(code[-3:], bytes([0xB0, 23, 0x7F]))
+        self.assertEqual(data[2:6], bytes([0x30, 0x30, 0x30, 0x6F]))
+        self.assertEqual(code[2:4], bytes([0xEE, 2]))
+        self.assertEqual(code[-3:], bytes([0xB0, 24, 0x7F]))
 
     def test_timebase_on_return(self):
         data = self.binary(r"""#Timebase 48
@@ -52,17 +66,46 @@ class SubroutineTests(unittest.TestCase):
 #Timebase 96
 Music0 { Track0,0 l8 \1 c }""")
         code = track(data)
-        pos = pointer(code, 3)
-        self.assertEqual(data[pos:pos + 5], bytes([0xB0, 6, 0xEE, 3, 0x6F]))
+        self.assertEqual(data[2:6], bytes([0x30, 0xEE, 3, 0x6F]))
         self.assertEqual(code[5:], bytes([0xB0, 6, 0x7F]))
 
-    def test_multiple_songs(self):
-        data = self.binary(r"""\1 { c. }
-Music0 { Track0,0 l%10 \1 }
-Music1 { Track0,0 l8 \1 }""")
-        for song, ticks in enumerate([15, 18]):
-            pos = pointer(track(data, song), 3)
-            self.assertEqual(data[pos:pos + 3], bytes([0xB0, ticks, 0x6F]))
+    def test_too_long_default(self):
+        source = "#Timebase 384\n" + r"\1 { %s } Music0 { Track0,0 l1 \1 }"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.binary(source % "c")
+        self.binary(source % "c8")
+
+    def test_default_length_in_loops(self):
+        # An l in a loop stays in effect for the next pass: nothing sets it back.
+        self.assertEqual(track(self.binary("Music0 { Track0,0 l8 [2 c l16 d] }")),
+                         bytes([0xEE, 12, 0x6D, 2, 0x30, 0xEE, 6, 0x32, 0x6E, 0x7F]))
+        self.assertEqual(track(self.binary("Music0 { Track0,0 l8 L c l16 d }")),
+                         bytes([0xEE, 12, 0xED, 0x30, 0xEE, 6, 0x32, 0x7F]))
+        self.assertEqual(track(self.binary("Music0 { Track0,0 l8 [2 c8 : l16 d] e }")),
+                         bytes([0xEE, 12, 0x6D, 2, 0xB0, 12, 0x6F, 0xEE, 6, 0x32, 0x6E, 0x34, 0x7F]))
+        # The same in a subroutine, and for a call in a loop.
+        self.assertEqual(self.binary(r"\1 { [2 c l16 d] } Music0 { Track0,0 l8 \1 }")[2:9],
+                         bytes([0x6D, 2, 0x30, 0xEE, 6, 0x32, 0x6E]))
+        self.assertEqual(track(self.binary(r"\1 { c } Music0 { Track0,0 l8 [2 \1 l16 d] }")),
+                         bytes([0xEE, 12, 0x6D, 2, 0xF8, 2, 0, 0xEE, 6, 0x32, 0x6E, 0x7F]))
+
+    def test_call_default_does_not_reach_next_pass(self):
+        # l64 is 1 tick in the driver but the call takes 2: set back 1.
+        for loop, end in [("[2 c r%8 \\1 ]", [0xEE, 1, 0x6E, 0x7F]), ("L c r%8 \\1", [0xEE, 1, 0x7F])]:
+            code = track(self.binary(r"\1 { c } Music0 { Track0,0 l64 " + loop + " }"))
+            self.assertEqual(code[-len(end) - 5:], bytes([0xEE, 2, 0xF8, 2, 0] + end))
+
+    def test_pseudo_delay_length(self):
+        # The echo is an eighth note, not the default length of 8 ticks.
+        self.assertEqual(track(self.binary("Music0 { Track0,0 l%8 pd1,5,8 c4 }")),
+                         bytes([0xEE, 8, 0xB0, 12, 0xEF, 5, 0xB0, 12, 0xEF, 15, 0x7F]))
+        self.assertEqual(self.binary(r"\1 { pd1,5,8 c4 } Music0 { Track0,0 l8 \1 }")[2:11],
+                         bytes([0xB0, 12, 0xEF, 5, 0xB0, 12, 0xEF, 15, 0x6F]))
+
+    def test_volume_limits(self):
+        for volume, restored in [("v15 v+2", 15), ("v2 v-5", 0), ("v20", 15)]:
+            code = track(self.binary("Music0 { Track0,0 %s pd1,20,16 c4 }" % volume))
+            self.assertEqual(code[-7:], bytes([0xEF, 15, 0xB0, 6, 0xEF, restored, 0x7F]))
 
     def test_before_all_songs(self):
         # The bank writers copy only the data before the first song to each bank.

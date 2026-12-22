@@ -1,0 +1,9 @@
+#Title "Volume limits"
+#TimeBase 96
+
+Music0
+{
+// Relative volumes stay within 0-15.
+Track0,0
+t150 o4 l4 v15 c v+2 d v-3 e v+15 f v8 v+4 g v-15 a v+1 b
+}

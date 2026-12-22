@@ -1572,9 +1572,10 @@ void MMLReader::readSubRoutine()
 }
 
 
-const SubData& MMLReader::compileSub(int number, bool raw)
+// inherited: the caller's default length in ticks.
+const SubData& MMLReader::compileSub(int number, int inherited)
 {
-    const auto key = std::make_tuple(number, deflen, raw);
+    const auto key = std::make_pair(number, inherited);
     if (!subStarts.count(number) || activeSubs.count(number))
     {
         std::cerr << "Line " << linenum << (subStarts.count(number) ? " : Recursive" : " : Undefined")
@@ -1594,13 +1595,14 @@ const SubData& MMLReader::compileSub(int number, bool raw)
     const auto callerPos = ss.tellg();
     const int callerLine = linenum;
     const int callerTimebase = timebase;
+    const int callerLength = deflen;
     const auto [pos, line] = subStarts.at(number);
     activeSubs.insert(number);
     linenum = line;
     applyTimebaseAt(pos);
     SubData sub;
     sub.num = number;
-    sub.raw = raw;
+    deflen = inherited;
     std::vector<unsigned char> header;
     readBrackets(pos, 0, header, sub.data, sub.tone, 8, &sub);
     activeSubs.erase(number);
@@ -1608,6 +1610,7 @@ const SubData& MMLReader::compileSub(int number, bool raw)
     ss.seekg(callerPos);
     linenum = callerLine;
     timebase = callerTimebase;
+    deflen = callerLength;
     lengthtbl.clear();
     makeLengthTbl(lengthtbl);
 
@@ -1659,10 +1662,13 @@ const SubData& MMLReader::compileSub(int number, bool raw)
 
         bytes.swap(patched);
     };
-    insertN163WaveSetup(sub.data);
-    sub.data.push_back(LOOP_MID_END);
-    sub.addr = subBase + static_cast<int>(subBody.size());
-    subBody.insert(subBody.end(), sub.data.begin(), sub.data.end());
+    if (subPlayed.emplace(number, inherited).second)
+    {
+        insertN163WaveSetup(sub.data);
+        sub.data.push_back(LOOP_MID_END);
+        sub.addr = subBase + static_cast<int>(subBody.size());
+        subBody.insert(subBody.end(), sub.data.begin(), sub.data.end());
+    }
     return subdata.emplace(key, std::move(sub)).first->second;
 }
 
@@ -2308,6 +2314,10 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
         int breakLength = 4;
         bool breakRaw = false;
         int breakDriverTicks = -1;
+        bool breakSet = false;          // DefaultUse::set and byCall at ':'
+        bool breakByCall = false;
+        int startInherited = 0;
+        int breakInherited = 0;
     };
     LengthTiming timing;
     std::vector<LoopTiming> loopTimings;
@@ -2344,7 +2354,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
         }
     };
     int shorten = 0;
-    bool deflenIsFrames = result && result->raw;
+    bool deflenIsFrames = result != nullptr;    // a subroutine takes its caller's length in ticks
     int usingNoteMap = -1;
     std::map<Command, CommandArgs> usingCmds;
     std::vector<TrackData> tracks;
@@ -2472,6 +2482,10 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
         deflen = 4;
         timing.driverTicks = lengthtbl[3];
     }
+    else
+    {
+        timing.inherited = deflen;
+    }
 
     auto setDpcmDefault = [&]()
     {
@@ -2539,10 +2553,33 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
         {
             long long ticks = timing.ticks - foreverTicks;
             roundPass(data, timing.lastNote, timing.fraction - foreverFraction + TickFraction(ticks), ticks);
+            // As for a finite loop: undo a default length set for a subroutine call.
+            const auto& use = timing.forever;
+            if (use.byCall && use.depends && use.carried > 0 && timing.driverTicks != use.carried)
+            {
+                data.push_back(DEF_LENGTH);
+                data.push_back(static_cast<unsigned char>(use.carried));
+            }
         }
         timing = LengthTiming{};
         loopTimings.clear();
         hasForever = false;
+    };
+
+    // The echo of a pseudo delay.
+    auto pushEcho = [&](unsigned char note)
+    {
+        const int ticks = timebase / pdlen;
+        if (ticks == timing.driverTicks)
+        {
+            data.push_back(note);
+            timing.useDriver();
+        }
+        else
+        {
+            data.push_back(note + 0x80);
+            data.push_back(static_cast<unsigned char>(ticks));
+        }
     };
 
     int n163WaveSetup = -1;
@@ -2925,30 +2962,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         data.push_back(pdvol);
                     }
 
-                    if (prevnotes.size() > 0)
-                    {
-                        if (pdlen == deflen)
-                        {
-                            data.push_back(prevnotes.front());
-                        }
-                        else
-                        {
-                            data.push_back(prevnotes.front() + 0x80);
-                            data.push_back(timebase / pdlen);
-                        }
-                    }
-                    else
-                    {
-                        if (pdlen == deflen)
-                        {
-                            data.push_back(nn);
-                        }
-                        else
-                        {
-                            data.push_back(nn + 0x80);
-                            data.push_back(timebase / pdlen);
-                        }
-                    }
+                    pushEcho(prevnotes.empty() ? static_cast<unsigned char>(nn) : prevnotes.front());
 
                     if (pdvol > 0)
                     {
@@ -2988,30 +3002,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     data.push_back(pdvol);
                 }
 
-                if (prevnotes.size() > 0)
-                {
-                    if (pdlen == deflen)
-                    {
-                        data.push_back(prevnotes.front());
-                    }
-                    else
-                    {
-                        data.push_back(prevnotes.front() + 0x80);
-                        data.push_back(timebase / pdlen);
-                    }
-                }
-                else
-                {
-                    if (pdlen == deflen)
-                    {
-                        data.push_back(REST_DEFLEN);
-                    }
-                    else
-                    {
-                        data.push_back(REST_LENGTH);
-                        data.push_back(timebase / pdlen);
-                    }
-                }
+                pushEcho(prevnotes.empty() ? static_cast<unsigned char>(REST_DEFLEN) : prevnotes.front());
 
                 if (pdvol > 0)
                 {
@@ -3044,7 +3035,9 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 loop.count = (std::max)(n, 1);
                 loop.startFraction = timing.fraction;
                 loop.startTicks = timing.ticks;
+                loop.startInherited = timing.inherited;
                 loopTimings.push_back(loop);
+                timing.loops.push_back(DefaultUse{ timing.driverTicks });
                 timing.lastNote = NoteRef{};
             }
             break;
@@ -3054,7 +3047,6 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 std::cerr << "Line " << linenum << " : Unexpected ]." << std::endl;
                 exit(1);
             }
-            data.push_back(LOOP_END);
             loopDepth--;
             isLooped = false;
             {
@@ -3066,7 +3058,22 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 // count.
                 const LoopTiming loop = loopTimings.back();
                 loopTimings.pop_back();
+                const DefaultUse use = timing.loops.back();
+                timing.loops.pop_back();
                 const long long count = loop.count;
+                // An l in the body stays in effect for the next pass. A default
+                // length set only for a subroutine call must not: undo it if
+                // the next pass relies on the default length. In a subroutine
+                // that may be the first caller's.
+                const int carried = use.carried < 0 ? loop.startInherited : use.carried;
+                if (count >= 2 && use.byCall && (use.depends || (loop.hasBreak && !loop.breakSet)) &&
+                    carried > 0 && timing.driverTicks != use.carried)
+                {
+                    data.push_back(DEF_LENGTH);
+                    data.push_back(static_cast<unsigned char>(carried));
+                    timing.setDriver(carried, false);
+                }
+                data.push_back(LOOP_END);
                 long long first = 0;
                 long long second = 0;
                 TickFraction firstIdeal;
@@ -3075,7 +3082,12 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 {
                     deflen = loop.breakLength;
                     deflenIsFrames = loop.breakRaw;
+                    timing.inherited = loop.breakInherited;
                     timing.driverTicks = loop.breakDriverTicks;
+                    if (loop.breakByCall)
+                    {
+                        timing.setDriver(timing.driverTicks, false);
+                    }
                     first = loop.breakTicks - loop.startTicks;
                     firstIdeal = loop.breakFraction - loop.startFraction + TickFraction(first);
                     second = timing.ticks - loop.breakTicks;
@@ -3132,6 +3144,9 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 loop.breakLength = deflen;
                 loop.breakRaw = deflenIsFrames;
                 loop.breakDriverTicks = timing.driverTicks;
+                loop.breakSet = timing.loops.back().set;
+                loop.breakByCall = timing.loops.back().byCall;
+                loop.breakInherited = timing.inherited;
             }
             timing.lastNote = NoteRef{};
             //ループ途中終了時のパラメータを保存
@@ -3590,9 +3605,10 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 syntaxErr();
             }
             deflen = n;
+            timing.inherited = 0;
             if (deflenIsFrames)
             {
-                timing.driverTicks = n;
+                timing.setDriver(n);
                 data.push_back(DEF_LENGTH);
                 data.push_back(n);
             }
@@ -3602,7 +3618,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 {
                     if (deflen == nthnotetbl[i])
                     {
-                        timing.driverTicks = lengthtbl[i];
+                        timing.setDriver(lengthtbl[i]);
                         data.push_back(DEF_LENGTH);
                         data.push_back(lengthtbl[i]);
                         break;
@@ -3616,6 +3632,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             hasForever = loopTimings.empty();
             foreverFraction = timing.fraction;
             foreverTicks = timing.ticks;
+            timing.forever = DefaultUse{ timing.driverTicks };
             timing.lastNote = NoteRef{};
             break;
         case '!':   //途中から再生の開始位置
@@ -3651,7 +3668,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     }
                     data.push_back(VOLUME);
                     data.push_back(0x10 | n);
-                    volume += n;
+                    volume = (std::min)(volume + n, 15);    // as the driver does
                 }
             }
             else if (c == '-')           //相対指定-
@@ -3665,7 +3682,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     }
                     data.push_back(VOLUME);
                     data.push_back(-n);
-                    volume -= n;
+                    volume = (std::max)(volume - n, 0);
                 }
             }
             else if (isDigit(c))
@@ -3954,7 +3971,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                         skipSpace();
                         if (getMultiDigit(n))
                         {
-                            pdvol = n;
+                            pdvol = (std::min)(n, 15);
                             skipSpace();
                             if (isNextChar(','))
                             {
@@ -4157,17 +4174,40 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             skipSpace();
             if (getMultiDigit(n))
             {
-                const auto& sub = compileSub(n, deflenIsFrames);
+                // The subroutine takes l as the driver default length: whole ticks.
+                const int inherited = deflenIsFrames ? deflen : (std::max)(1, (2 * timebase + deflen) / (2 * deflen));
+                const auto& sub = compileSub(n, inherited);
+                const auto& played = subdata.at({ n, subPlayed.at(n) });
+                if (sub.usesCallerDefault || played.usesCallerDefault)
+                {
+                    if (inherited > 0xff)
+                    {
+                        std::cerr << "Line " << linenum << " : Subroutine #" << n
+                                  << " uses the caller's default length, which must be 255 ticks or less. Change l or #Timebase." << std::endl;
+                        exit(1);
+                    }
+                    if (timing.driverTicks != inherited && !(timing.inherited > 0 && timing.driverTicks < 0))
+                    {
+                        data.push_back(DEF_LENGTH);
+                        data.push_back(static_cast<unsigned char>(inherited));
+                        timing.setDriver(inherited, false);
+                    }
+                    timing.useDriver();
+                }
                 data.push_back(SUBROUTINE);
-                data.push_back(sub.addr & 0xff);
-                data.push_back(sub.addr >> 8);
+                data.push_back(played.addr & 0xff);
+                data.push_back(played.addr >> 8);
                 isLooped = true;
                 tone = sub.tone;
-                deflen = sub.exitLength;
-                deflenIsFrames = sub.raw;
-                if (sub.driverTicks >= 0)
+                if (sub.exitLength > 0)
                 {
-                    timing.driverTicks = sub.driverTicks;
+                    deflen = sub.exitLength;
+                    deflenIsFrames = sub.raw;
+                    timing.inherited = 0;
+                }
+                if (played.driverTicks >= 0)
+                {
+                    timing.setDriver(played.driverTicks);
                 }
                 // The call plays the subroutine's rounded ticks; carry its error.
                 timing.ticks += sub.ticks;
@@ -4225,8 +4265,12 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 result->ticks = timing.ticks;
                 result->idealNum = ideal.num;
                 result->idealDen = ideal.den;
-                result->exitLength = deflen;
-                result->raw = deflenIsFrames;
+                if (timing.inherited == 0)
+                {
+                    result->exitLength = deflen;
+                    result->raw = deflenIsFrames;
+                }
+                result->usesCallerDefault = timing.usesCallerDefault;
                 result->driverTicks = timing.driverTicks;
                 roundPass(data, timing.lastNote, ideal, result->ticks);
                 trbody.insert(trbody.end(), data.begin(), data.end());
@@ -4861,12 +4905,14 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
         data.push_back(0xf8);
     }
 
-    // A subroutine uses its definition's timebase, so the driver's current
-    // default may differ from the inherited length calculated here.
+    // The driver's current default may differ from l. A subroutine is output
+    // once for all its callers, so until it has an l of its own, its notes play
+    // the driver default that the caller has set.
     if (frames == 0 && !framelen)
     {
         const int length = calcDefaultLength();
-        if (lengthCorrection != 0 || length != timing.driverTicks)
+        const bool callerDefault = timing.inherited > 0 && timing.driverTicks < 0;
+        if (lengthCorrection != 0 || (length != timing.driverTicks && !callerDefault))
         {
             frames = length;
         }
@@ -4962,11 +5008,13 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
     }
     else
     {
-        if (!grace)
+        // The length is the caller's in a subroutine, so no pass may round it.
+        if (!grace && timing.inherited == 0)
         {
             timing.lastNote.pos = data.size();
         }
         data.push_back(cmd);
+        timing.useDriver();
     }
 }
 

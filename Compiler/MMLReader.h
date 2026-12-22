@@ -159,13 +159,58 @@ struct NoteRef
 	int defaultTicks = 0;	// 音長なしで出力したときのデフォルト音長
 };
 
+// 繰り返し（ループとL）の中でのドライバのデフォルト音長の使われ方。
+// 中で変えたlは次の周の先頭にも引き継がれる
+struct DefaultUse
+{
+	int carried = -1;		// 次の周へ引き継ぐ値。先頭でのdriverTicksか、中で最後に指定されたl
+	bool set = false;		// 先頭以降にDEF_LENGTHがあった
+	bool byCall = false;	// 最後のDEF_LENGTHはサブルーチン呼び出しの前に補ったもの
+	bool depends = false;	// 先頭のデフォルト音長のまま鳴る音符がある
+};
+
 // 音長の誤差補正に使う、トラックの進行状況
 struct LengthTiming
 {
 	int driverTicks = -1; // Unknown on subroutine entry
+	int inherited = 0;		// サブルーチンでlが指定されるまでの、呼び出し元のデフォルト音長。なければ0
+	bool usesCallerDefault = false;
+	std::vector<DefaultUse> loops;
+	DefaultUse forever;
 	TickFraction fraction;	// 理想の長さから実際に鳴らしたtick数を引いた値。次の音符へ繰り越す
 	long long ticks = 0;	// 鳴らしたtick数（ループとサブルーチン呼び出しは全周分）
 	NoteRef lastNote;		// 直近のループ／呼び出し境界以降で最後の音符
+
+	// byLength: lによる変更。サブルーチン呼び出しの前に補ったものは次の周へ引き継がない
+	void setDriver(int value, bool byLength = true)
+	{
+		driverTicks = value;
+		auto update = [&](DefaultUse& use)
+		{
+			use.set = true;
+			use.byCall = !byLength;
+			if (byLength)
+			{
+				use.carried = value;
+			}
+		};
+		update(forever);
+		for (auto& loop : loops)
+		{
+			update(loop);
+		}
+	}
+
+	// 音長なしの音符を出力したときに呼ぶ
+	void useDriver()
+	{
+		usesCallerDefault |= driverTicks < 0;
+		forever.depends |= !forever.set;
+		for (auto& loop : loops)
+		{
+			loop.depends |= !loop.set;
+		}
+	}
 };
 
 enum Expdev
@@ -188,7 +233,11 @@ private:
 	std::map<int, EnvData> envdata;
 	std::map<int, EnvData> vrc7FreqEnvdata;
 	std::map<int, std::pair<int, int>> subStarts;
-	std::map<std::tuple<int, int, bool>, SubData> subdata; // number, inherited length, raw ticks
+	// Number and the caller's default length in ticks. Only the first one
+	// compiled for a number is output; the others only tell their callers how
+	// long the call is meant to take.
+	std::map<std::pair<int, int>, SubData> subdata;
+	std::map<int, int> subPlayed;		// number -> the ticks of the one output
 	std::set<int> activeSubs;
 	std::vector<unsigned char> subBody;	// 全曲の前に置くサブルーチンのデータ
 	int subBase = 0;					// subBodyの先頭アドレス
@@ -249,7 +298,7 @@ private:
 	void readDifinitions();
 	void readN163ChannelCounts();
 	void readSubRoutine();
-	const SubData& compileSub(int number, bool raw);
+	const SubData& compileSub(int number, int inherited);
 	void readEnvelope(int& envsize);
 	void readBrackets(int startpos, int trackheadsize, std::vector<unsigned char>& trhead, std::vector<unsigned char>& trbody, int& tone, int n163ChannelCount = 8, SubData* result = nullptr);
 	void readWaveData(std::vector<unsigned char>& out);

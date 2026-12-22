@@ -397,7 +397,7 @@ void MMLReader::applyStart()
 				break;
 			case VOLUME:
 			{
-				// The driver: $00-$0f set, $10-$1f add, $20-$ff add signed; below 0 is 0.
+				// The driver: $00-$0f set, $10-$1f add, $20-$ff add signed; kept within 0-15.
 				const int arg = argument();
 				if (arg < 0x10)
 				{
@@ -406,10 +406,7 @@ void MMLReader::applyStart()
 				else
 				{
 					volume = (volume + (arg < 0x20 ? arg & 0x0f : arg)) & 0xff;
-					if (volume & 0x80)
-					{
-						volume = 0;
-					}
+					volume = volume & 0x80 ? 0 : (std::min)(volume, 15);
 				}
 				volumeSeen = true;
 				volumeSeq = state.seq;
@@ -464,14 +461,7 @@ void MMLReader::applyStart()
 		}
 		if (volumeSeen)
 		{
-			// Only 0-15 can be set directly; above that add to 15.
-			StartItem v{ volumeSeq, { VOLUME, static_cast<unsigned char>((std::min)(volume, 15)) } };
-			for (int rest = volume - 15; rest > 0; rest -= 15)
-			{
-				v.bytes.push_back(VOLUME);
-				v.bytes.push_back(static_cast<unsigned char>(0x10 | (std::min)(rest, 15)));
-			}
-			state.push_back(std::move(v));
+			state.push_back({ volumeSeq, { VOLUME, static_cast<unsigned char>(volume) } });
 		}
 		std::stable_sort(state.begin(), state.end(), [](const StartItem& a, const StartItem& b) { return a.seq < b.seq; });
 		for (const auto& saved : state)
