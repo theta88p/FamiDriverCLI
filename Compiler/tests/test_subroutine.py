@@ -64,6 +64,19 @@ Music1 { Track0,0 l8 \1 }""")
             pos = pointer(track(data, song), 3)
             self.assertEqual(data[pos:pos + 3], bytes([0xB0, ticks, 0x6F]))
 
+    def test_before_all_songs(self):
+        # The bank writers copy only the data before the first song to each bank.
+        data = self.binary(r"""\1 { c8 } \2 { \3 } \3 { d8 }
+Music0 { Track0,0 \1 }
+Music1 { Track0,0 \2 }
+Music2 { Track0,0 l8 \1 e }""")
+        first_song = pointer(data, 0)
+        for song in range(3):
+            code = track(data, song)
+            call = code.index(0xF8)
+            self.assertLess(pointer(code, call + 1), first_song)
+        self.assertLess(pointer(data, pointer(track(data, 1), 1) + 1), first_song)
+
 
 if __name__ == "__main__":
     compiler = Path(sys.argv.pop(1)).resolve()

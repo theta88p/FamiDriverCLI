@@ -333,6 +333,8 @@ void MMLReader::readMML()
     ss.seekg(0);    //読み込み位置を戻す
 
     readSubRoutine();
+    subBase = totalpos;
+    std::vector<unsigned char> songs;
 
     for (int i = 0; i < music; i++)
     {
@@ -392,10 +394,6 @@ void MMLReader::readMML()
         int tone = 0;
         int n163ChannelCount = (expdevice & Expdev::N163) ? n163ChannelCounts.at(musiclist[i]) : 8;
         readBrackets((int)ss.tellg(), trheadsize, trhead, musdata, tone, n163ChannelCount);
-        // New variants precede this song. Their sizes are already included
-        // in totalpos when readBrackets builds the track addresses.
-        body.insert(body.end(), pendingSubs.begin(), pendingSubs.end());
-        pendingSubs.clear();
         trhead.push_back(0xff);             //トラックヘッダ終端
         trhead.push_back(lengthtbl[3]);     //デフォルトのデフォルト音長（4分音符）
 
@@ -420,10 +418,29 @@ void MMLReader::readMML()
         head.push_back(totalpos & 0xff);
         head.push_back(totalpos >> 8);
         totalpos += trhead.size() + musdata.size();
-        body.insert(body.end(), trhead.begin(), trhead.end());
-        body.insert(body.end(), musdata.begin(), musdata.end());
+        songs.insert(songs.end(), trhead.begin(), trhead.end());
+        songs.insert(songs.end(), musdata.begin(), musdata.end());
     }
 
+    // Subroutines go before every song: the bank writers copy all data before
+    // the first song into each song's bank. Their total size is known only now,
+    // so move the song and track addresses by it.
+    auto moveBySubs = [&](std::vector<unsigned char>& bytes, size_t pos)
+    {
+        const size_t address = (bytes.at(pos) | (bytes.at(pos + 1) << 8)) + subBody.size();
+        bytes[pos] = address & 0xff;
+        bytes[pos + 1] = (address >> 8) & 0xff;
+    };
+    for (size_t song = 0; song < head.size(); song += 2)
+    {
+        for (size_t pos = (head[song] | (head[song + 1] << 8)) - subBase; songs.at(pos) != 0xff; pos += 4)
+        {
+            moveBySubs(songs, pos + 2);
+        }
+        moveBySubs(head, song);
+    }
+    body.insert(body.end(), subBody.begin(), subBody.end());
+    body.insert(body.end(), songs.begin(), songs.end());
 
     seqdata.insert(seqdata.end(), head.begin(), head.end());
     seqdata.insert(seqdata.end(), body.begin(), body.end());
@@ -1644,9 +1661,8 @@ const SubData& MMLReader::compileSub(int number, bool raw)
     };
     insertN163WaveSetup(sub.data);
     sub.data.push_back(LOOP_MID_END);
-    sub.addr = totalpos;
-    totalpos += static_cast<int>(sub.data.size());
-    pendingSubs.insert(pendingSubs.end(), sub.data.begin(), sub.data.end());
+    sub.addr = subBase + static_cast<int>(subBody.size());
+    subBody.insert(subBody.end(), sub.data.begin(), sub.data.end());
     return subdata.emplace(key, std::move(sub)).first->second;
 }
 

@@ -190,7 +190,8 @@ private:
 	std::map<int, std::pair<int, int>> subStarts;
 	std::map<std::tuple<int, int, bool>, SubData> subdata; // number, inherited length, raw ticks
 	std::set<int> activeSubs;
-	std::vector<unsigned char> pendingSubs;
+	std::vector<unsigned char> subBody;	// 全曲の前に置くサブルーチンのデータ
+	int subBase = 0;					// subBodyの先頭アドレス
 	std::map<int, NoteMapDif> mapdiflist;
 	std::vector<unsigned char>lengthtbl;
 	bool octaveReverse = false;
