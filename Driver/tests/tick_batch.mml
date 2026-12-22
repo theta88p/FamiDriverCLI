@@ -6,4 +6,9 @@ Music0
 Track0,0
 // Two ticks per frame. Q4 releases after three and four ticks.
 t300 v12 o4 Q4 c%6 d%8 e%7 f%8
+Track1,1
+// The first frame plays one tick. The first c%1 after it leads into d within a
+// frame, the second is followed by a rest and must not be heard, and the last
+// one sounds, then its key-off and the end of the track come in one frame.
+v12 o4 c%1 r%4 c%1 d%3 r%4 c%1 r%4 c%1 r%1
 }

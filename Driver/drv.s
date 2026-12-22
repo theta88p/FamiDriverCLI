@@ -29,7 +29,6 @@
 .assert FRAG_KEYON = %00000001 .and FRAG_KEYOFF = %00000010, error, "lsr-based key checks need KEYON=bit0 and KEYOFF=bit1"
 
 TEMPO_DENOMINATOR = 14400
-DRV_EARLY = $10		; first of two ticks in one frame
 
 NOTE_DIV_SIZE = 108	;ノート→オクターブ・音階表の大きさ（o0c～o8b）
 NOTE_OCT_MAX = 14	;これより上のオクターブはどの音源でも周波数が変わらない
@@ -204,7 +203,8 @@ FdsModEnv:		.res	1	;モジュレータエンベロープの値
 ; ------------------------------------------------------------------------
 ; main
 ; ------------------------------------------------------------------------
-TickStep:		.res	1	; ticks consumed by this track pass
+FrameTicks:		.res	1	; ticks to play this frame
+TicksLeft:		.res	1	; ticks the current track has left in this frame
 .code
 
 .proc update_speed_counter
@@ -255,37 +255,9 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		rts
 .endproc
 
-; At most two ticks are due. Split at any first-tick event so that
-; key changes (including DPCM triggers) reach the hardware in order.
-.proc limit_ticks
-		ldx LastTrack
-@scan:
-		lda Frags, x
-		and #FRAG_END
-		bne @next
-		lda LenCtr, x
-		cmp #1
-		beq @split
-		lda Gate, x
-		cmp #$c0			; q and u advance once per frame
-		bcc @next
-		lda GateCtr, x
-		cmp #1
-		beq @split
-@next:
-		dex
-		bpl @scan
-		inc TickStep
-		clc
-		rts
-@split:
-		sec
-		rts
-.endproc
-
 .proc drv_main
 		lda #1
-		sta TickStep
+		sta FrameTicks
 		lda DrvFrags
 		and #DRV_IS_FREE_CLR
 		sta DrvFrags
@@ -300,21 +272,7 @@ TickStep:		.res	1	; ticks consumed by this track pass
 	acc:
 		jsr update_speed_counter	;加速の場合
 		bcc single		;14400以上なら2ティック進める
-		jsr limit_ticks
-		bcc single
-		lda DrvFrags
-		ora #DRV_EARLY
-		sta DrvFrags
-		ldx LastTrack
-		jsr track		;トラック・エンベロープ処理
-		ldx LastTrack
-		jsr writereg	;書き込みも2回しないとDPCMが発音しないタイミングがある
-		ldx LastTrack
-		jsr pretrack
-		lda DrvFrags
-		and #($ff-DRV_EARLY)
-		ora #DRV_DOUBLE
-		sta DrvFrags
+		inc FrameTicks
 	single:
 		ldx LastTrack
 		jsr track		;トラック・エンベロープ処理
@@ -322,7 +280,6 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		ldx LastTrack
 		jsr writereg
 		lda DrvFrags
-		and #DRV_DOUBLE_CLR
 		ora #DRV_IS_FREE
 		sta DrvFrags
 	exit:
@@ -767,7 +724,7 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		rts
 .endproc
 
-; Run on the final pass only, including frames without a tick.
+; Run once a frame, including frames without a tick.
 .proc frame_gate
 		lda GateCtr, x
 		beq done
@@ -826,11 +783,7 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		and #FRAG_END
 		bne next				;終了フラグが立っていたら処理しない
 		stx ProcTr
-		lda DrvFrags
-		and #DRV_EARLY
-		bne @early
 		jsr frame_gate
-	@early:
 		lda EnvFrags, x
 		and #FRAG_ENV_DIS
 		beq load				;エンベロープ無効フラグが立っていなければエンベロープ処理へ
@@ -916,6 +869,9 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		jmp vol
 .endproc
 
+; Play FrameTicks ticks of each track, stopping at its own note and gate events.
+; Only the state after the last tick is output: a note that ends within the
+; frame is not heard, but its length and commands still count.
 .proc track
 	start:
 		.ifndef FLAT_TRACK_DATA
@@ -925,42 +881,81 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		and #FRAG_END
 		bne envelope		;終了フラグが立っていたらエンベロープ処理へ
 		stx ProcTr
-		lda LenCtr, x
-		cmp TickStep
-		beq seq				;音長の終端で次のシーケンスをロード
+		lda FrameTicks
+		sta TicksLeft
+	step:					;次の音長・Qゲートの区切りまでまとめて進める
 		lda Gate, x
 		cmp #$c0			; Q counts ticks
-		bcc cnt
-		lda GateCtr, x
-		beq cnt
-		sec
-		sbc TickStep
-		sta GateCtr, x
-		bne cnt
-		jsr gate_off
-	cnt:
+		bcs q_gate
+	length:
 		lda LenCtr, x
 		beq envelope
 		sec
-		sbc TickStep
+		sbc TicksLeft
+		beq seq
+		bcc seq				;音長の終端で次のシーケンスをロード
 		sta LenCtr, x
-		jmp envelope
+	envelope:
+		jsr process_envelope
+		dex
+		bpl start
+		rts
+	q_gate:
+		lda GateCtr, x
+		beq length
+		sbc TicksLeft		;C=1
+		beq @release
+		bcc @release
+		sta GateCtr, x
+		bcs length			;常に分岐
+	@release:
+		lda LenCtr, x
+		sec
+		sbc GateCtr, x
+		beq seq				;音長と同時に終わる場合はキーオフしない
+		sta LenCtr, x
+		lda TicksLeft
+		sec
+		sbc GateCtr, x
+		sta TicksLeft
+		lda #0
+		sta GateCtr, x
+		jsr gate_off
+		lda TicksLeft
+		bne step
+		beq envelope			;常に分岐
 	seq:
+		lda TicksLeft
+		sec
+		sbc LenCtr, x
+		sta TicksLeft
+	load:
 		jsr loadseq
 		lda Frags, x
 		and #FRAG_LOAD | FRAG_END
 		beq @note
 		and #FRAG_LOAD		;ロードフラグが立っていれば続けてロード
-		bne seq
-		beq envelope			;終了フラグが立っていたらエンベロープ処理へ
+		bne load
+		lda Frags, x		;トラック終了
+		and #FRAG_KEYON | FRAG_KEYOFF
+		beq envelope
+		lda Frags, x		;同じフレームのキーオン・キーオフを出力してから、次のティックで終了する
+		and #FRAG_END_CLR
+		sta Frags, x
+		lda #0
+		sta GateCtr, x
+		lda #1
+		sta LenCtr, x
+		bne envelope			;常に分岐
 	@note:
 		jsr procnote
-	envelope:
-		jsr process_envelope
-		dex
-		bpl start
-	done:
-		rts
+		lda TicksLeft
+		beq envelope
+		lda Frags, x		;スラーは次の音符に持ち越さない
+		and #FRAG_KEYON_DIS_CLR
+		ora #FRAG_LOAD
+		sta Frags, x
+		jmp step
 .endproc
 
 
@@ -1030,11 +1025,15 @@ TickStep:		.res	1	; ticks consumed by this track pass
 	note_on:				;a=音長 y=コマンド長
 		sta LenCtr, x
 		lda Frags, x
-		and #FRAG_KEYON_DIS	;キーオン無効ならA=FRAG_KEYON_DIS（元から立っているのでoraしても変わらない）
+		and #FRAG_KEYON_DIS	;キーオン無効ならキーオンしない
 		bne @N
-		lda #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
+		lda Frags, x
+		and #FRAG_KEYOFF_CLR	;同じフレームで先に起きたキーオフを取り消す
+		ora #FRAG_KEYON | FRAG_IS_KEYON	;キーオンフラグとキーオン中判定フラグを立てる
+		bne @S				;常に分岐
 	@N:
-		ora Frags, x
+		lda Frags, x
+	@S:
 		and #FRAG_LOAD_CLR		;ロードフラグを降ろす
 		sta Frags, x
 		lda EnvFrags, x
@@ -1060,7 +1059,7 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		lda #FRAG_KEYOFF		;キーオフフラグを立てる
 	@N:
 		ora Frags, x
-		and #FRAG_IS_KEYON_CLR & FRAG_LOAD_CLR	;キーオン中フラグとロードフラグを降ろす
+		and #FRAG_KEYON_CLR & FRAG_IS_KEYON_CLR & FRAG_LOAD_CLR	;キーオン（同じフレームで先に起きたもの）・キーオン中・ロードフラグを降ろす
 		sta Frags, x
 		tya
 		jmp addptr
@@ -1260,6 +1259,10 @@ TickStep:		.res	1	; ticks consumed by this track pass
 		lda SeqAddr_L
 		ldx SeqAddr_H
 		jsr drv_sndreq
+		ldx #1				;このフレームの残りティックは新しい曲に持ち越さない
+		stx FrameTicks
+		dex
+		stx TicksLeft
 		ldx ProcTr
 		jmp addptr2
 		
@@ -2095,11 +2098,7 @@ calcfreq_load = calcfreq::load
 .endif
 		lda Frags, x
 		and #FRAG_KEYON
-		bne keyon
-		lda DrvFrags
-		and #DRV_DOUBLE
 		beq count
-		jmp get
 	keyon:
 		lda #0
 		sta SSwpCur_L, x
@@ -2309,11 +2308,6 @@ calcfreq_load = calcfreq::load
 		lda Frags, x
 		and #FRAG_KEYON
 		bne keyon
-		lda DrvFrags
-		and #DRV_DOUBLE
-		beq :+
-		jmp output
-	:
 		lda SSwpCtr, x
 		cmp #1
 		beq update
@@ -2561,7 +2555,6 @@ calcfreq_load = calcfreq::load
 ;エンベロープの位置とカウンタを進める（4種類共通）
 ;入力: x=トラック番号 + 種別オフセット y=トラックのFrags ProcTr=トラック番号
 ;出力: x=トラック番号 Work=エンベロープのアドレス y=現在値の位置
-;      C=1なら二重処理中（値は取得するがカウントしない。ノート・音色は値も反映しない）
 .assert (MAX_TRACK & (MAX_TRACK - 1)) = 0, error, "envelope indexes are built with ora: MAX_TRACK must be a power of two"
 .proc env_step
 		lda EnvAddr_L, x
@@ -2585,7 +2578,11 @@ calcfreq_load = calcfreq::load
 		cpx #MAX_TRACK
 		bcc @vol			;音量エンベロープはキーオフ無効にしない
 		lda (Work), y
-		bmi frame			;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
+		bpl @jump
+		lda EnvPos, x		;ヘッダ1個目に最上位ビットが立っていたらキーオフ無効
+		bne frame
+		beq keyon			;キーオンが出力されずまだ始まっていなければ最初から
+	@jump:
 		iny
 		lda (Work), y
 		sta EnvPos, x		;キーオフ位置に移動
@@ -2600,9 +2597,6 @@ calcfreq_load = calcfreq::load
 	count:
 		lda EnvPos, x
 		beq keyon
-		lda DrvFrags
-		and #DRV_DOUBLE
-		bne double
 		lda EnvCtr, x
 		cmp #1
 		beq @step			;カウンタが1なら位置移動してから値取得
@@ -2649,14 +2643,6 @@ calcfreq_load = calcfreq::load
 		asl
 		tay
 		ldx ProcTr
-		clc
-		rts
-	double:
-		lda EnvPos, x
-		asl
-		tay
-		ldx ProcTr
-		sec
 		rts
 .endproc
 
@@ -2894,7 +2880,6 @@ Vol_Tbl:
 		ora #ENV_NOTE			;トラック番号 + 種別オフセット
 		tax
 		jsr env_step
-		bcs end				;二重処理中は反映しない
 		sty Work + 6
 		lda Device, x
 		cmp #DEV_2A03_NOISE
@@ -2940,7 +2925,6 @@ Vol_Tbl:
 		ora #ENV_TONE			;トラック番号 + 種別オフセット
 		tax
 		jsr env_step
-		bcs end				;二重処理中は反映しない
 		lda (Work), y		;アドレスにあるデータを取得
 		eor Tone, x			;下位4bitに保存
 		and #$0f
