@@ -78,7 +78,7 @@ Case matters for `l/L`, `k/K` and `q/Q`.
 | Command | Effect |
 | --- | --- |
 | `c d e f g a b` | Notes C through B. Use + for sharp and - for flat. |
-| `t120` | Set tempo to 120 BPM. |
+| `t120` | Set tempo to 120 BPM. The limit is 16 ticks per frame: `t2400` at `#Timebase 96`, `t480` at 480. |
 | `o4` / `>` / `<` | Set octave 4, raise one octave, lower one octave. |
 | `l8` / `c4` / `c8.` | Default to eighth notes. Override with a quarter note or a dotted eighth. |
 | `c%6` / `c~2` | Play C for 6 ticks or take 2 ticks from the next note for a grace note. |

@@ -1,0 +1,9 @@
+#Title "Fast tempo"
+#TimeBase 96
+
+Music0
+{
+Track0,0
+// Eight ticks per frame. 40 frames of q are 320 ticks, longer than any note.
+t1200 v12 o4 q3 c%64 u5 d%64 Q4 e%64 q40 f%248
+}

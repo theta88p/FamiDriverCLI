@@ -109,6 +109,7 @@ SpdCtr_L:		.res	1	;速度カウンタ下位
 SpdCtr_H:		.res	1	;速度カウンタ上位
 SpdFreq_L:		.res	1	;速度カウンタに加算する値下位
 SpdFreq_H:		.res	1	;速度カウンタに加算する値上位
+SpdWhole:		.res	1	;加速時に毎フレーム余分に進めるティック数
 GateFrames:	.res	1	; cached q (zero invalidates the cache)
 GateTicks:	.res	1	; whole extra/skipped ticks in q frames
 GatePhase:	.res	2	; remainder modulo TEMPO_DENOMINATOR
@@ -271,8 +272,9 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		bcc single
 	acc:
 		jsr update_speed_counter	;加速の場合
-		bcc single		;14400以上なら2ティック進める
-		inc FrameTicks
+		lda #1
+		adc SpdWhole		;14400以上ならC=1で、もう1ティック進める
+		sta FrameTicks
 	single:
 		ldx LastTrack
 		jsr track		;トラック・エンベロープ処理
@@ -351,6 +353,7 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		sta GateFrames
 		sta SpdFreq_L
 		sta SpdFreq_H
+		sta SpdWhole
 		sta SpdCtr_L
 		sta SpdCtr_H
 		.ifndef FLAT_TRACK_DATA
@@ -707,6 +710,23 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 	skip:
 		dey
 		bne loop
+		; Add q * SpdWhole. 255 stands for any larger count: with q added it
+		; passes the longest note.
+		ldy SpdWhole
+		beq end
+		lda GateTicks
+	whole:
+		clc
+		adc GateFrames
+		bcs saturate
+		dey
+		bne whole
+		sta GateTicks
+	end:
+		rts
+	saturate:
+		lda #$ff
+		sta GateTicks
 		rts
 	normalize:
 		sec
@@ -756,7 +776,8 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		beq slow
 		lda GateFrames
 		adc GateTicks
-		jmp check
+		bcs release			; 256 ticks or more: past any note
+		bcc check
 	slow:
 		; q - GateTicks - carry
 		lda #0
@@ -1220,10 +1241,13 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		sta DpcmLoop
 		jmp addptr5
 		
-	tempo:					;フレームスキップ方向と16bit加算値（テンポ）
+	tempo:					;フレームスキップ方向と16bit加算値（テンポ）。方向は0:減速 1+n:加速（毎フレームnティック追加）
 		ldy #1
 		lda (Work), y
 		beq @dec
+		sec
+		sbc #1
+		sta SpdWhole
 		lda DrvFrags
 		and #DRV_SKIP_DIR
 		bne @set_acc

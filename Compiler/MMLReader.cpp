@@ -3818,9 +3818,17 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     exit(1);
                 }
                 constexpr int TEMPO_DENOMINATOR = 14400;
+                constexpr int MAX_TICKS_PER_FRAME = 16;
                 long long tickRateNumerator = static_cast<long long>(n) * timebase;
                 long long tempoStep;
                 int dir;
+
+                if (tickRateNumerator > static_cast<long long>(TEMPO_DENOMINATOR) * MAX_TICKS_PER_FRAME)
+                {
+                    std::cerr << "Line " << linenum << " : Tempo is too fast. The limit is t"
+                        << TEMPO_DENOMINATOR * MAX_TICKS_PER_FRAME / timebase << " at #Timebase " << timebase << "." << std::endl;
+                    exit(1);
+                }
 
                 if (tickRateNumerator < TEMPO_DENOMINATOR)
                 {
@@ -3829,14 +3837,15 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 }
                 else
                 {
+                    // dir - 1 whole extra ticks every frame; the step (up to one tick) accumulates.
                     dir = 1;
                     tempoStep = tickRateNumerator - TEMPO_DENOMINATOR;
-                }
-
-                // The driver supports from 0 to 2 ticks per video frame.
-                if (tempoStep > TEMPO_DENOMINATOR)
-                {
-                    tempoStep = TEMPO_DENOMINATOR;
+                    if (tempoStep > TEMPO_DENOMINATOR)
+                    {
+                        const long long whole = (tempoStep - 1) / TEMPO_DENOMINATOR;
+                        dir += static_cast<int>(whole);
+                        tempoStep -= whole * TEMPO_DENOMINATOR;
+                    }
                 }
 
                 data.push_back(TEMPO);
