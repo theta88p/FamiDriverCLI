@@ -4806,7 +4806,7 @@ void MMLReader::calcLength(char cmd, std::vector<unsigned char>& data, int& prev
         }
         else if (isDigit(c))
         {
-            if (c == '0')
+            if (c == '0' && digit.empty())
             {
                 std::cerr << "Line " << linenum << " : Note length is 0." << std::endl;
                 exit(1);
