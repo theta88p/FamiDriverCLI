@@ -108,7 +108,7 @@ Sweep pitches are semitone offsets from −64 to 63. Speed 1–7 shifts the freq
 
 | Command | Effect |
 | --- | --- |
-| `[2 cd : ef] g` | Skip the part after `:` on the final pass. This plays `cdefcdg`. |
+| `[2 cd : ef] g` | Skip the part after `:` on the final pass. This plays `cdefcdg`. The count is 1 to 255. |
 | `L` | Return here at the end of the track and repeat indefinitely. |
 | `\0` | Call a subroutine defined outside the song with `\0 { cde }`. Inherits the caller’s default note length (`l8` or `l%8`, for example), rounded to whole ticks (1–255). The data is output once and shared by every call, so lengths calculated from the inherited `l`, such as `c.` or `c^8`, follow the `l` of the first call. If the calls use different `l` values, write the length out (`c8.`) or set `l` inside. Changes to `l` remain in effect after the call. |
 | `$riff` | Expand a macro defined outside the song with `$riff { cde }`. |

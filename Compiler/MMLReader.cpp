@@ -1,6 +1,7 @@
 #include "MMLReader.h"
 
 #include <numeric>
+#include <stdexcept>
 
 //ノートテーブル（ノート文字と音階の関係）
                       /* a b  c d e f g */
@@ -2401,6 +2402,26 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
         }
     };
 
+    // Move to the ']' of the current loop, which is left to be read next.
+    auto skipToLoopEnd = [&]()
+    {
+        const size_t start = static_cast<size_t>(ss.tellg());
+        size_t pos = start;
+        int depth = 0;
+        for (skipMmlTrivia(sourceText, pos); pos < sourceText.size(); skipMmlTrivia(sourceText, pos))
+        {
+            const char current = sourceText[pos];
+            if (current == '}' || (current == ']' && depth == 0))
+            {
+                break;      // '}' reports the missing ']'
+            }
+            depth += current == '[' ? 1 : current == ']' ? -1 : 0;
+            pos++;
+        }
+        linenum += static_cast<int>(std::count(sourceText.begin() + start, sourceText.begin() + pos, '\n'));
+        ss.seekg(pos);
+    };
+
     auto isSweepStopAt = [&](const std::string& source, size_t pos)
     {
         skipMmlTrivia(source, pos);
@@ -3006,9 +3027,26 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             prevnotes.push(REST_DEFLEN);
             break;
         case '[':   //ループ開始
+        {
             skipSpace();
-            if (getMultiDigit(n))
+            bool hasCount = false;
+            try
             {
+                hasCount = getMultiDigit(n);
+            }
+            catch (const std::out_of_range&)
+            {
+                hasCount = true;
+                n = 0;      // too large for int: rejected below
+            }
+            if (hasCount)
+            {
+                // The driver keeps the count in one byte.
+                if (n < 1 || n > 255)
+                {
+                    std::cerr << "Line " << linenum << " : Loop count must be 1 to 255." << std::endl;
+                    exit(1);
+                }
                 if (loopDepth >= maxLoopDepth)
                 {
                     std::cerr << "Line " << linenum << " : Loop nesting must be 3 levels or less." << std::endl;
@@ -3020,7 +3058,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 isLooped = true;
 
                 LoopTiming loop;
-                loop.count = (std::max)(n, 1);
+                loop.count = n;
                 loop.startFraction = timing.fraction;
                 loop.startTicks = timing.ticks;
                 loop.startInherited = timing.inherited;
@@ -3029,6 +3067,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                 timing.lastNote = NoteRef{};
             }
             break;
+        }
         case ']':   //ループ終了
             if (loopDepth == 0)
             {
@@ -3119,6 +3158,14 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
             {
                 std::cerr << "Line " << linenum << " : Unexpected : outside loop." << std::endl;
                 exit(1);
+            }
+            if (loopTimings.back().count == 1)
+            {
+                // The only pass ends here, and the driver cannot leave a loop
+                // at ':' before its first ']'. Skip the source up to the
+                // matching ']' so that nothing in it affects what follows.
+                skipToLoopEnd();
+                break;
             }
             data.push_back(LOOP_MID_END);
 			isLoopedMid = true;
