@@ -169,6 +169,9 @@ void MMLReader::readMML()
         }
     }
 
+    // 書いた順ではなく番号順に出力する
+    std::sort(musiclist.begin(), musiclist.end());
+
     if (music < 1)
     {
         std::wcerr << "No Music." << std::endl;
@@ -2779,22 +2782,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     }
                     else if (cmd == PLAY_DATA)      //毎回実行するので使用中コマンドには追加しない
                     {
-                        bool hasmusic = false;
-                        for (int i = 0, size = (int)musiclist.size(); i < size; i++)
-                        {
-                            if (musiclist[i] == args[0])
-                            {
-                                data.push_back(PLAY_DATA);
-                                data.push_back(musiclist[i]);
-                                hasmusic = true;
-                            }
-                        }
-
-                        if (!hasmusic)
-                        {
-                            std::cerr << "Line " << linenum << " : Music #" << args[0] << " is not registered." << std::endl;
-                            exit(1);
-                        }
+                        pushPlayData(data, args[0]);
                     }
                     else if (cmd == VOLUME_ENV_STOP || cmd == FREQ_ENV_STOP || cmd == NOTE_ENV_STOP || cmd == TONE_ENV_STOP || cmd == SW_SWEEP_STOP)
                     {
@@ -3478,22 +3466,7 @@ void MMLReader::readBrackets(int startpos, int trheadsize, std::vector<unsigned 
                     skipSpace();
                     if (getMultiDigit(n))
                     {
-                        bool hasmusic = false;
-                        for (const auto& music : musiclist)
-                        {
-                            if (music == n)
-                            {
-                                data.push_back(PLAY_DATA);
-                                data.push_back(music);
-                                hasmusic = true;
-                            }
-                        }
-
-                        if (!hasmusic)
-                        {
-                            std::cerr << "Line " << linenum << " : Music #" << n << " is not registered." << std::endl;
-                            exit(1);
-                        }
+                        pushPlayData(data, n);
                     }
                 }
                 else if (c == 'm' || c == 'M')       //ノートマップ定義
@@ -5056,6 +5029,27 @@ void MMLReader::roundPass(std::vector<unsigned char>& data, const NoteRef& note,
     ticks = target;
 }
 
+
+// ドライバは曲番号ではなく、番号順に並べた位置（0から）で曲を選ぶ
+void MMLReader::pushPlayData(std::vector<unsigned char>& data, int music)
+{
+    const auto found = std::find(musiclist.begin(), musiclist.end(), music);
+    if (found == musiclist.end())
+    {
+        std::cerr << "Line " << linenum << " : Music #" << music << " is not registered." << std::endl;
+        exit(1);
+    }
+
+    // drv_sndreq doubles the index in 8 bits to read the song table.
+    const auto index = found - musiclist.begin();
+    if (index > 127)
+    {
+        std::cerr << "Line " << linenum << " : @p can only play the first 128 songs." << std::endl;
+        exit(1);
+    }
+    data.push_back(PLAY_DATA);
+    data.push_back(static_cast<unsigned char>(index));
+}
 
 void MMLReader::pushEnvAssign(std::vector<unsigned char>& data, std::map<int, EnvData>& envdata, int envtype, int envnum, int delay, bool ismap, int offset)
 {

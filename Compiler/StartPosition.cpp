@@ -259,7 +259,7 @@ void MMLReader::applyStart()
 	long long target = 0;
 	if (startOption.bar > 0)
 	{
-		const int music = startOption.hasMusic ? startOption.music : *std::min_element(musiclist.begin(), musiclist.end());
+		const int music = startOption.hasMusic ? startOption.music : musiclist.front();
 		const auto found = std::find(musiclist.begin(), musiclist.end(), music);
 		if (found == musiclist.end())
 		{
@@ -275,10 +275,7 @@ void MMLReader::applyStart()
 			return;
 		}
 		// The lowest numbered song with a reached marker; in it, the earliest marker.
-		std::vector<int> order(songCount);
-		std::iota(order.begin(), order.end(), 0);
-		std::sort(order.begin(), order.end(), [&](int a, int b) { return musiclist[a] < musiclist[b]; });
-		for (const int index : order)
+		for (int index = 0; index < songCount; index++)
 		{
 			const size_t header = songHeader(index);
 			std::optional<long long> earliest;

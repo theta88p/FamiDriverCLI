@@ -54,7 +54,7 @@ Write directives outside braces. Each `Music` block contains one or more `Track`
 | `#ExpDevice SS5B` | Enable expansion audio. See device numbers below. |
 | `#OffsetPCM C000` | Set the DPCM data address in hexadecimal. |
 | `#OffsetV`, `#OffsetF`, `#OffsetN`, `#OffsetT` | Offset envelope numbers for volume, pitch, note and tone respectively. |
-| `Music0 { … }` | Define song 0. The lowest number plays first by default. |
+| `Music0 { … }` | Define song 0. Songs are output in numerical order, whatever their order in the file, and the lowest number plays first by default. |
 | `Track0,2` | Track 0 on device 2. Track numbers range from 0 to 15. Lower numbers take priority on the same device. |
 
 | Device | Channel numbers |

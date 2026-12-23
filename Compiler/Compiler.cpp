@@ -1,3 +1,4 @@
+#include <climits>
 #include <iostream>
 #include <filesystem>
 #include "MMLReader.h"
@@ -17,25 +18,25 @@ StartOption parseStartOption(const std::wstring& text)
 {
     auto number = [](const std::wstring& digits, int low, int high)
     {
-        if (digits.empty() || digits.size() > 7 || !std::all_of(digits.begin(), digits.end(), iswdigit))
+        if (digits.empty() || digits.size() > 10 || !std::all_of(digits.begin(), digits.end(), iswdigit))
         {
             std::wcerr << "--start expects [<music>:]<bar>, for example 17 or 2:17." << std::endl;
             exit(1);
         }
-        const int value = std::stoi(digits);
+        const long long value = std::stoll(digits);
         if (value < low || value > high)
         {
-            std::wcerr << "--start value must be " << low << " to " << high << "." << std::endl;
+            std::wcerr << "--start value must be " << std::to_wstring(low) << " to " << std::to_wstring(high) << "." << std::endl;
             exit(1);
         }
-        return value;
+        return static_cast<int>(value);
     };
     StartOption start;
     const auto colon = text.find(L':');
     if (colon != std::wstring::npos)
     {
         start.hasMusic = true;
-        start.music = number(text.substr(0, colon), 0, 255);
+        start.music = number(text.substr(0, colon), 0, INT_MAX);
     }
     start.bar = number(colon == std::wstring::npos ? text : text.substr(colon + 1), 1, 1000000);
     return start;
@@ -169,7 +170,7 @@ int wmain(int argc, wchar_t* argv[])
     }
     if (reader.startMusic >= 0)
     {
-        std::wcout << "Start: Music" << reader.startMusic << " from tick " << std::to_wstring(reader.startTick)
+        std::wcout << L"Start: Music" << std::to_wstring(reader.startMusic) << " from tick " << std::to_wstring(reader.startTick)
             << " (song index " << reader.startIndex << ")" << std::endl;
     }
 

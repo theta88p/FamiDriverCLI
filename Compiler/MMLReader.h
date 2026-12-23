@@ -307,12 +307,13 @@ private:
 	void getCmdArgs(CommandArgs& args);
 	bool getNoteNumber(int& nn);
 	void applyStart();
+	void pushPlayData(std::vector<unsigned char>& data, int music);
 
 public:
 	std::string title;
 	std::string artist;
 	std::string copyright;
-	std::vector<int> musiclist;			//曲番号とn曲目の対応リスト。呼び出し時に逆引きする。
+	std::vector<int> musiclist;			//曲番号とn曲目の対応リスト（番号順）。呼び出し時に逆引きする。
 	std::map<int, DpcmInfo> dpcmlist;
 	std::vector<unsigned char> seqdata;
 	int dpcmoffset;
