@@ -479,6 +479,21 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		jsr select_dsp_bank
 	@address_ready:
 		.endif
+		.ifndef DSP_DRIVER
+		.ifndef FLAT_TRACK_DATA
+		lda DrvBankedMode
+		cmp #1
+		bne @nsf_bank_ready
+		.endif
+		tya				;NSFの曲の先頭バンク（4KB x 2）= 曲番号 * 2 + 2
+		asl
+		clc
+		adc #2
+		sta $5ffa
+		adc #1			;バンク番号は小さいのでC=0
+		sta $5ffb
+	@nsf_bank_ready:
+		.endif
 		tya
 		asl
 	load:
@@ -1287,8 +1302,8 @@ TicksLeft:		.res	1	; ticks the current track has left in this frame
 		stx FrameTicks
 		dex
 		stx TicksLeft
-		ldx ProcTr
-		jmp addptr2
+		ldx ProcTr			;Ptrは新しい曲の先頭を指しているので進めない
+		rts
 		
 	volume_env:				;音量エンベロープ。引数はアドレスL、アドレスH、ディレイ
 		lda #FRAG_VENV

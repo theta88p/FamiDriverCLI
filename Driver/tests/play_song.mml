@@ -1,0 +1,31 @@
+#Title		"play song"
+
+// @p goes 0 -> 7 -> 2, first from the triangle track and then from pulse 1.
+// The songs it starts begin with one-byte notes (no l4), so skipped data shows as missing notes.
+
+Music7
+{
+Track0,0
+o4 de @p2
+
+Track1,2
+o3 fg
+}
+
+Music2
+{
+Track0,0
+o4 gab
+
+Track1,2
+o3 ab>c
+}
+
+Music0
+{
+Track0,0
+l4 o4 c r
+
+Track1,2
+l4 o3 c @p7
+}

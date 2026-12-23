@@ -43,12 +43,6 @@ bgm_00:		.addr	_BGM0
 
 .proc _init
 	pha
-	asl				; Select the song's two 4KB banks at $A000-$BFFF.
-	clc
-	adc	#2
-	sta	$5ffa
-	adc	#1		; C is clear: the bank number is small.
-	sta	$5ffb
 	jsr drv_init
 	.ifndef FLAT_TRACK_DATA
 	lda #1
@@ -59,7 +53,7 @@ bgm_00:		.addr	_BGM0
 	tay
 	lda	bgm_00
 	ldx	bgm_00 + 1
-	jmp	drv_sndreq
+	jmp	drv_sndreq	; Also selects the song's banks at $A000-$BFFF.
 .endproc
 
 .proc	_play
